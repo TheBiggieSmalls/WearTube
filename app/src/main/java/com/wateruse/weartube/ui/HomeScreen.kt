@@ -27,6 +27,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -51,17 +53,19 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenForYou: () -> Unit,
-    onOpenSubscriptions: () -> Unit,
 ) {
     var hintSeen by remember { mutableStateOf(Settings.forYouHintSeen) }
     val haptics = LocalHapticFeedback.current
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
-    var feed by remember { mutableStateOf<Repo.HomeFeed?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    var feed by remember { mutableStateOf(Repo.cachedFeed()) }
+    var loading by remember { mutableStateOf(feed == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(reloadKey) {
+        // coming back to this screen: keep the list instead of fetching it again
+        if (reloadKey == 0 && feed != null) return@LaunchedEffect
         loading = true
         error = null
         try {
@@ -107,7 +111,8 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.Search, contentDescription = "Search") }
                     Button(
-                        onClick = onOpenSubscriptions,
+                        // back to the top of the subscription videos
+                        onClick = { scope.launch { state.animateScrollToItem(if (hintSeen) 1 else 2) } },
                         colors = ButtonDefaults.secondaryButtonColors(),
                         modifier = Modifier.size(38.dp),
                     ) { Icon(Icons.Filled.Subscriptions, contentDescription = "Subscriptions") }

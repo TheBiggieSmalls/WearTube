@@ -260,16 +260,7 @@ fun LibrarySectionScreen(
     var accountChannels by remember { mutableStateOf<List<com.wateruse.weartube.data.Channel>>(emptyList()) }
     var accountPlaylists by remember { mutableStateOf<List<com.wateruse.weartube.data.Playlist>>(emptyList()) }
 
-    var forYou by remember { mutableStateOf(com.wateruse.weartube.data.Repo.lastFeed?.forYou) }
-
     LaunchedEffect(section) {
-        if (section == "foryou" && forYou == null) {
-            forYou = try {
-                com.wateruse.weartube.data.Repo.homeFeed().forYou
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
         // Account data comes from the TV client (InnerTube), NOT the Data API —
         // GMS/Data-API tokens are rejected for this app (UnregisteredOnApiConsole).
         if (TvAuth.isSignedIn) {
@@ -290,17 +281,6 @@ fun LibrarySectionScreen(
             autoCentering = null,
         ) {
             when (section) {
-                "foryou" -> {
-                    item { SectionHeader("For you") }
-                    val list = forYou
-                    if (list == null) item { CenteredSpinner() }
-                    else {
-                        if (list.isEmpty()) item { EmptyNote("Watch a few videos first.") }
-                        items(list, key = { it.id }) { v ->
-                            VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }
-                        }
-                    }
-                }
                 "watchlater" -> {
                     item { SectionHeader("Watch Later") }
                     val list = Store.watchLater()

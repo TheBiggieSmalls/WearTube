@@ -120,6 +120,8 @@ object Repo {
     data class HomeFeed(
         val subscriptionVideos: List<Video>,
         val forYou: List<Video>,
+        /** Continuation tokens for more For You videos (signed in only). */
+        val forYouMore: List<String> = emptyList(),
     )
 
     /**
@@ -131,23 +133,76 @@ object Repo {
     @Volatile
     var lastFeed: HomeFeed? = null
         private set
+    private var lastFeedAt = 0L
+    private var lastFeedSignedIn = false
+    private const val FEED_FRESH_MS = 5 * 60_000L
 
-    suspend fun homeFeed(): HomeFeed = loadHomeFeed().also { lastFeed = it }
+    /** The last feed if it is recent and for the same sign-in state, so going back is instant. */
+    fun cachedFeed(): HomeFeed? = lastFeed?.takeIf {
+        System.currentTimeMillis() - lastFeedAt < FEED_FRESH_MS && lastFeedSignedIn == TvAuth.isSignedIn
+    }
+
+    suspend fun homeFeed(): HomeFeed = loadHomeFeed().also {
+        lastFeed = it
+        lastFeedAt = System.currentTimeMillis()
+        lastFeedSignedIn = TvAuth.isSignedIn
+    }
+
+    /** All "there is more" tokens of a TV response: the page's own and each shelf's. */
+    private fun moreTokens(resp: org.json.JSONObject): List<String> {
+        val pairs = Parsers.collect(resp, setOf("nextContinuationData", "continuationCommand"))
+        return pairs.map { (_, o) -> o.optString("continuation").ifEmpty { o.optString("token") } }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    /** Append more videos to the For You list; spends at most 4 requests. */
+    suspend fun moreForYou(): HomeFeed? = withContext(Dispatchers.IO) {
+        val feed = lastFeed ?: return@withContext null
+        if (TvAuth.refreshIfNeeded() == null) return@withContext feed
+        val queue = ArrayDeque(feed.forYouMore)
+        val seen = feed.forYou.mapTo(HashSet()) { it.id }
+        val added = ArrayList<Video>()
+        var requests = 0
+        while (queue.isNotEmpty() && requests < 4 && added.size < 12) {
+            val token = queue.removeFirst()
+            requests++
+            try {
+                val resp = InnerTube.tvBrowse("", continuation = token)
+                added += Parsers.videos(resp).filter { seen.add(it.id) }
+                queue.addAll(moreTokens(resp).filter { it != token && it !in queue })
+            } catch (e: Exception) {
+                android.util.Log.w("WTAuth", "For you continuation failed: ${e.message}")
+            }
+        }
+        android.util.Log.i("WTAuth", "For you: +${added.size} videos, ${queue.size} tokens left")
+        feed.copy(forYou = feed.forYou + added, forYouMore = queue.toList()).also { lastFeed = it }
+    }
 
     private suspend fun loadHomeFeed(): HomeFeed = withContext(Dispatchers.IO) {
         // Signed in to the TV client: serve the account's REAL feeds.
         if (TvAuth.isSignedIn && TvAuth.refreshIfNeeded() != null) {
-            val recs = try { Parsers.videos(InnerTube.tvBrowse("FEwhat_to_watch")) } catch (e: Exception) {
-                android.util.Log.w("WTAuth", "FEwhat_to_watch failed: ${e.message}"); emptyList()
-            }
-            val subsFeed = try { Parsers.videos(InnerTube.tvBrowse("FEsubscriptions")) } catch (e: Exception) {
-                android.util.Log.w("WTAuth", "FEsubscriptions failed: ${e.message}"); emptyList()
+            var tokens = emptyList<String>()
+            val (recs, subsFeed) = coroutineScope {
+                val r = async {
+                    try {
+                        val resp = InnerTube.tvBrowse("FEwhat_to_watch")
+                        tokens = moreTokens(resp)
+                        Parsers.videos(resp)
+                    } catch (e: Exception) {
+                        android.util.Log.w("WTAuth", "FEwhat_to_watch failed: ${e.message}"); emptyList()
+                    }
+                }
+                val s = async {
+                    try { Parsers.videos(InnerTube.tvBrowse("FEsubscriptions")) } catch (e: Exception) {
+                        android.util.Log.w("WTAuth", "FEsubscriptions failed: ${e.message}"); emptyList()
+                    }
+                }
+                r.await() to s.await()
             }
             android.util.Log.i("WTAuth", "TV feeds: recs=${recs.size} subs=${subsFeed.size}")
             if (recs.isNotEmpty() || subsFeed.isNotEmpty()) {
-                val seen = HashSet<String>()
-                subsFeed.forEach { seen.add(it.id) }
-                return@withContext HomeFeed(newestFirst(subsFeed), recs.filter { seen.add(it.id) })
+                return@withContext HomeFeed(newestFirst(subsFeed), recs.distinctBy { it.id }, tokens)
             }
             // both empty -> fall through to the local strategy below
         }

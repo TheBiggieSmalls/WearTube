@@ -22,6 +22,7 @@ import com.wateruse.weartube.player.PlayerScreen
 import com.wateruse.weartube.ui.ChannelScreen
 import com.wateruse.weartube.ui.CommentsScreen
 import com.wateruse.weartube.ui.DetailsScreen
+import com.wateruse.weartube.ui.ForYouScreen
 import com.wateruse.weartube.ui.HomeScreen
 import com.wateruse.weartube.ui.LibraryScreen
 import com.wateruse.weartube.ui.MiniPlayer
@@ -135,7 +136,6 @@ private fun WearTubeNav(
                 onOpenSearch = { nav.navigate("search") },
                 onOpenLibrary = { nav.navigate("library") },
                 onOpenForYou = { nav.navigate("library/foryou") },
-                onOpenSubscriptions = { nav.navigate("library/subs") },
             )
         }
         composable("search") {
@@ -194,7 +194,9 @@ private fun WearTubeNav(
             TvSignInScreen(onSignedIn = { nav.popBackStack() })
         }
         composable("library/{section}") { entry ->
-            LibrarySectionScreen(
+            if (entry.arguments?.getString("section") == "foryou") {
+                ForYouScreen(onOpenVideo = ::openVideo, onHome = { nav.popBackStack("home", false) })
+            } else LibrarySectionScreen(
                 section = entry.arguments?.getString("section").orEmpty(),
                 onOpenVideo = ::openVideo,
                 onOpenChannel = ::openChannel,
