@@ -1,0 +1,91 @@
+From 7e04dbf55635e8e3e2fdbc566a96f624ac221359 Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 16:20:35 +0000
+Subject: [PATCH] Home feed: list subscription videos newest to oldest
+
+---
+ .../com/wateruse/weartube/data/Parsers.kt     |  8 +++--
+ .../java/com/wateruse/weartube/data/Repo.kt   | 34 +++++++++++++++++--
+ 2 files changed, 37 insertions(+), 5 deletions(-)
+
+diff --git a/app/src/main/java/com/wateruse/weartube/data/Parsers.kt b/app/src/main/java/com/wateruse/weartube/data/Parsers.kt
+index cbb54aa..264d4a2 100644
+--- a/app/src/main/java/com/wateruse/weartube/data/Parsers.kt
++++ b/app/src/main/java/com/wateruse/weartube/data/Parsers.kt
+@@ -107,9 +107,11 @@ object Parsers {
+         return null
+     }
+ 
+-    private val viewsRe = Regex("""^[\d.,]+[KMB]?\s+\S*view""", RegexOption.IGNORE_CASE)
+-    private val agoRe = Regex("""ago$""", RegexOption.IGNORE_CASE)
+-    private val watchingRe = Regex("""watching""", RegexOption.IGNORE_CASE)
++    // English + Dutch: with a Dutch device locale YouTube sends "3 dagen geleden" and
++    // "1,2K weergaven", which the English-only patterns used to drop.
++    private val viewsRe = Regex("""^[\d.,]+\s*\S*\s*(\S*view|weergave)""", RegexOption.IGNORE_CASE)
++    private val agoRe = Regex("""(ago|geleden)$""", RegexOption.IGNORE_CASE)
++    private val watchingRe = Regex("""watching|kijkers|kijken""", RegexOption.IGNORE_CASE)
+ 
+     // ---------- lockupViewModel ----------
+ 
+diff --git a/app/src/main/java/com/wateruse/weartube/data/Repo.kt b/app/src/main/java/com/wateruse/weartube/data/Repo.kt
+index 197d546..ae1ec6f 100644
+--- a/app/src/main/java/com/wateruse/weartube/data/Repo.kt
++++ b/app/src/main/java/com/wateruse/weartube/data/Repo.kt
+@@ -107,7 +107,7 @@ object Repo {
+             if (recs.isNotEmpty() || subsFeed.isNotEmpty()) {
+                 val seen = HashSet<String>()
+                 subsFeed.forEach { seen.add(it.id) }
+-                return@withContext HomeFeed(subsFeed, recs.filter { seen.add(it.id) })
++                return@withContext HomeFeed(newestFirst(subsFeed), recs.filter { seen.add(it.id) })
+             }
+             // both empty -> fall through to the local strategy below
+         }
+@@ -125,7 +125,7 @@ object Repo {
+                 }
+             }.map { it.await() }
+ 
+-            val subVideos = interleave(perChannel)
++            val subVideos = newestFirst(interleave(perChannel))
+ 
+             val recents = Store.history().take(3)
+             val relatedLists = recents.map { v ->
+@@ -191,6 +191,36 @@ object Repo {
+         }
+     }
+ 
++    private val agoParse = Regex(
++        """(\d+)\s+(sec\w*|min\w*|uur|hour\w*|dag\w*|day\w*|we+k\w*|maand\w*|month\w*|jaar|year\w*)\s+(?:ago|geleden)""",
++        RegexOption.IGNORE_CASE,
++    )
++
++    /** "3 days ago" / "3 dagen geleden" / "Streamed 2 hours ago" -> minutes. Unreadable text sorts last. */
++    private fun ageMinutes(published: String): Long {
++        val m = agoParse.find(published) ?: return Long.MAX_VALUE
++        val n = m.groupValues[1].toLongOrNull() ?: return Long.MAX_VALUE
++        val unit = m.groupValues[2].lowercase()
++        val perUnit = when {
++            unit.startsWith("sec") -> 0L
++            unit.startsWith("min") -> 1L
++            unit.startsWith("uur") || unit.startsWith("hour") -> 60L
++            unit.startsWith("dag") || unit.startsWith("day") -> 1_440L
++            unit.startsWith("wee") || unit.startsWith("wek") -> 10_080L
++            unit.startsWith("maa") || unit.startsWith("mon") -> 43_200L
++            else -> 525_600L // jaar / year
++        }
++        return n * perUnit
++    }
++
++    /**
++     * YouTube's subscriptions feed (and our merge of per-channel lists) is not in upload
++     * order. Sort by the age shown on each card, live streams first. sortedBy is stable, so
++     * videos of the same age keep the order they arrived in.
++     */
++    private fun newestFirst(list: List<Video>): List<Video> =
++        list.sortedBy { if (it.isLive) 0L else ageMinutes(it.published) }
++
+     private fun interleave(lists: List<List<Video>>): List<Video> {
+         val out = ArrayList<Video>()
+         val seen = HashSet<String>()
+-- 
+2.43.0
+
