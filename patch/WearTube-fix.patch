@@ -44,10 +44,10 @@ index 0000000..3f09eca
 +          path: app/build/outputs/apk/release/*.apk
 diff --git a/.github/workflows/update-clients.yml b/.github/workflows/update-clients.yml
 new file mode 100644
-index 0000000..f4c190d
+index 0000000..17ef9a4
 --- /dev/null
 +++ b/.github/workflows/update-clients.yml
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,26 @@
 +name: Update YouTube clients
 +on:
 +  schedule:
@@ -62,38 +62,40 @@ index 0000000..f4c190d
 +    runs-on: ubuntu-latest
 +    steps:
 +      - uses: actions/checkout@v4
-+      - name: Read yt-dlp's current client table
++      - name: Read NewPipe's current client values
 +        run: |
-+          base=https://raw.githubusercontent.com/yt-dlp/yt-dlp/master/yt_dlp/extractor/youtube
-+          curl -fsSL "$base/_base.py" -o "$RUNNER_TEMP/_base.py"
-+          curl -fsSL "$base/_video.py" -o "$RUNNER_TEMP/_video.py"
-+          python3 -I tools/update_clients.py "$RUNNER_TEMP/_base.py" "$RUNNER_TEMP/_video.py"
++          curl -fsSL https://raw.githubusercontent.com/TeamNewPipe/NewPipeExtractor/dev/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/ClientsConstants.java \
++            -o "$RUNNER_TEMP/ClientsConstants.java"
++          python3 -I tools/update_clients.py "$RUNNER_TEMP/ClientsConstants.java"
 +      - name: Commit if changed
 +        run: |
 +          git diff --quiet config/clients.json && exit 0
 +          git config user.name github-actions
 +          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-+          git commit -m "Update YouTube client list from yt-dlp" config/clients.json
++          git commit -m "Update YouTube client list from NewPipeExtractor" config/clients.json
 +          git push
 diff --git a/README.md b/README.md
-index 6de864e..6a1956f 100644
+index 59be8aa..7aa8f44 100644
 --- a/README.md
 +++ b/README.md
-@@ -50,13 +50,22 @@ committed — back it up if you intend to publish updates.
+@@ -50,16 +50,22 @@ committed — back it up if you intend to publish updates.
  WearTube talks to YouTube's InnerTube endpoints directly and plays streams with
  Media3/ExoPlayer. Two details do most of the heavy lifting:
  
--- **Pinned player client.** Current client versions return SABR responses with no
--  stream URLs at all. The app pins known-good versions and falls back across
--  several clients.
+-- **Player clients.** The app first asks for streams as NewPipe's current VISIONOS
+-  client (youtubei.googleapis.com, visitorData, per-request `cpn`). If that is
+-  refused it falls back to pinned ANDROID/IOS versions, because current
+-  ANDROID/IOS versions return SABR responses with no stream URLs at all.
 -- **Per-URL byte budgets.** A googlevideo URL serves roughly 0.5–2MB in total and
 -  then refuses everything, regardless of how small each range is. The app tracks
 -  a budget per URL, prefetches a replacement before it runs out, and swaps
 -  transparently underneath ExoPlayer, so a refusal never reaches the decoder.
+-  VISIONOS URLs without an `n` throttling parameter start with a much larger
+-  budget; the first refusal puts that track back on the measured cap.
 +- **Player clients are data.** `config/clients.json` lists the InnerTube
 +  clients to try (VisionOS first, with a visitor id). The app fetches this file
 +  from the repository it was built from, so a client change needs no reinstall.
-+  A daily workflow refreshes it from yt-dlp. This cannot fix protocol changes
++  A daily workflow refreshes the VisionOS values from NewPipeExtractor. This cannot fix protocol changes
 +  (SABR, mandatory PO tokens); those need new code.
 +- **Byte budgets** only apply to the fallback clients; VisionOS URLs are used
 +  for the whole video, keeping player requests to a minimum.
@@ -154,10 +156,10 @@ index f098fdb..cf96ef4 100644
              .components {
 diff --git a/app/src/main/java/com/wateruse/weartube/data/ClientConfig.kt b/app/src/main/java/com/wateruse/weartube/data/ClientConfig.kt
 new file mode 100644
-index 0000000..e5759cd
+index 0000000..4f9227c
 --- /dev/null
 +++ b/app/src/main/java/com/wateruse/weartube/data/ClientConfig.kt
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,138 @@
 +package com.wateruse.weartube.data
 +
 +import android.content.Context
@@ -179,6 +181,11 @@ index 0000000..e5759cd
 +    val needsVisitorData: Boolean = false,
 +    /** true = each URL only serves a limited number of bytes (see StreamUrls). */
 +    val budgeted: Boolean = true,
++    /**
++     * NewPipe's request shape: youtubei.googleapis.com, `t`/`id` query parameters
++     * and a `cpn` that is also appended to every stream URL.
++     */
++    val gapis: Boolean = false,
 +)
 +
 +/**
@@ -189,15 +196,24 @@ index 0000000..e5759cd
 +
 +    private const val MIN_REFRESH_MS = 10 * 60 * 1000L
 +    private const val MAX_BYTES = 32 * 1024
-+    private val ALLOWED_CONTEXT = setOf("deviceMake", "deviceModel", "osName", "osVersion", "androidSdkVersion")
++    private val ALLOWED_CONTEXT = setOf(
++        "deviceMake", "deviceModel", "osName", "osVersion", "androidSdkVersion",
++        "clientScreen", "platform", "utcOffsetMinutes",
++    )
 +
 +    val defaults = listOf(
++        // NewPipeExtractor's request (ClientsConstants), proven on the watch.
 +        PlayerClient(
-+            "VISIONOS", "1.02", "101",
-+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-+            mapOf("deviceMake" to "Apple", "deviceModel" to "RealityDevice17,1", "osName" to "visionOS", "osVersion" to "26.5.23O471"),
++            "VISIONOS", "1.04", "101",
++            "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; {gl})",
++            mapOf(
++                "clientScreen" to "WATCH", "platform" to "MOBILE", "deviceMake" to "Apple",
++                "deviceModel" to "RealityDevice17,1", "osName" to "visionOS",
++                "osVersion" to "26.6.0.23O770", "utcOffsetMinutes" to 0,
++            ),
 +            needsVisitorData = true,
 +            budgeted = false,
++            gapis = true,
 +        ),
 +        // Fallbacks, e.g. for "made for kids" videos, which VISIONOS refuses.
 +        PlayerClient(
@@ -275,6 +291,7 @@ index 0000000..e5759cd
 +                context = ctx.keys().asSequence().filter { it in ALLOWED_CONTEXT }.associateWith { ctx.get(it) },
 +                needsVisitorData = o.optBoolean("needsVisitorData", false),
 +                budgeted = o.optBoolean("budgeted", true),
++                gapis = o.optBoolean("gapis", false),
 +            )
 +        }
 +    } catch (_: Exception) {
@@ -282,7 +299,7 @@ index 0000000..e5759cd
 +    }
 +}
 diff --git a/app/src/main/java/com/wateruse/weartube/data/InnerTube.kt b/app/src/main/java/com/wateruse/weartube/data/InnerTube.kt
-index 2be0438..264d089 100644
+index 7ceda2d..f1e2365 100644
 --- a/app/src/main/java/com/wateruse/weartube/data/InnerTube.kt
 +++ b/app/src/main/java/com/wateruse/weartube/data/InnerTube.kt
 @@ -12,13 +12,9 @@ import java.util.Locale
@@ -302,18 +319,61 @@ index 2be0438..264d089 100644
   *  - The stream request User-Agent must match the client that issued the URLs.
   *  - search/browse/next: WEB client. The player request stays anonymous, always.
   */
-@@ -27,13 +23,18 @@ object InnerTube {
+@@ -26,49 +22,31 @@ object InnerTube {
+ 
      private val JSON = "application/json".toMediaType()
      private const val BASE = "https://www.youtube.com/youtubei/v1"
+-
+-    /**
+-     * [gapis] clients (VISIONOS) mirror NewPipeExtractor's current player request:
+-     * youtubei.googleapis.com host, `t`/`id` query params, a visitorData-bearing
+-     * context, and a per-request `cpn` that must also be appended to every stream URL.
+-     */
+-    data class PlayerClient(
+-        val name: String,
+-        val version: String,
+-        val headerId: String,
+-        val ua: String,
+-        val gapis: Boolean = false,
+-    )
+-
+-    // NewPipeExtractor ClientsConstants (checked 2026-12-18, extractor 38c4af2).
+-    private const val VISIONOS_VERSION = "1.04"
+-    private const val VISIONOS_DEVICE_MODEL = "RealityDevice17,1"
+-    private const val VISIONOS_OS_VERSION = "26.6.0.23O770"
+-    private const val VISIONOS_UA_OS = "26_6_0"
+     private const val GAPIS_BASE = "https://youtubei.googleapis.com/youtubei/v1"
+-    private const val CPN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
++    private const val ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+     private val rng = java.security.SecureRandom()
  
--    data class PlayerClient(val name: String, val version: String, val headerId: String, val ua: String)
-+    val playerClients: List<PlayerClient> get() = ClientConfig.clients
+-    fun visionOsUserAgent(): String =
+-        // Spacing is deliberate: NewPipe sends "<version>(<model>; ..." with no space.
+-        "com.google.visionos.youtube/$VISIONOS_VERSION($VISIONOS_DEVICE_MODEL; U; CPU visionOS " +
+-            "$VISIONOS_UA_OS like Mac OS X; ${gl()})"
+-
+     private fun randomId(n: Int): String =
+-        buildString(n) { repeat(n) { append(CPN_ALPHABET[rng.nextInt(CPN_ALPHABET.length)]) } }
++        buildString(n) { repeat(n) { append(ID_CHARS[rng.nextInt(ID_CHARS.length)]) } }
+ 
+-    /** Content playback nonce: 16 chars, unique per player request. */
++    /** Content playback nonce: one per player request. */
+     fun newCpn(): String = randomId(16)
  
 -    val playerClients = listOf(
+-        // Same client NewPipe ships today. Unlike the pinned ANDROID/IOS clients it is
+-        // not subject to the SABR URL withholding, and its URLs are not issued from a
+-        // 20.x app version that googlevideo is progressively tightening.
+-        PlayerClient("VISIONOS", VISIONOS_VERSION, "101", visionOsUserAgent(), gapis = true),
 -        PlayerClient("ANDROID", "20.10.38", "3", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"),
 -        PlayerClient("IOS", "20.10.4", "5", iosUserAgent("20.10.4")),
 -        PlayerClient("IOS", "21.32.4", "5", iosUserAgent("21.32.4")),
 -    )
++    /** `{gl}` in a configured User-Agent stands for the device country. */
++    fun userAgent(client: PlayerClient): String = client.ua.replace("{gl}", gl())
++
++    val playerClients: List<PlayerClient> get() = ClientConfig.clients
++
 +    /**
 +     * Anonymous visitor id. Without it VISIONOS answers LOGIN_REQUIRED, typically
 +     * from the second video onwards. Fetched once and reused.
@@ -327,7 +387,7 @@ index 2be0438..264d089 100644
  
      private const val WEB_VERSION = "2.20250612.01.00"
      private const val WEB_UA =
-@@ -42,9 +43,6 @@ object InnerTube {
+@@ -77,9 +55,6 @@ object InnerTube {
      private fun hl(): String = Locale.getDefault().language.ifBlank { "en" }
      private fun gl(): String = Locale.getDefault().country.ifBlank { "US" }
  
@@ -337,10 +397,30 @@ index 2be0438..264d089 100644
      private fun webContext(): JSONObject = JSONObject().put(
          "client", JSONObject()
              .put("clientName", "WEB")
-@@ -55,27 +53,37 @@ object InnerTube {
+@@ -90,49 +65,48 @@ object InnerTube {
              .put("platform", "DESKTOP")
      )
  
+-    private fun visionOsContext(visitorData: String?): JSONObject {
+-        val c = JSONObject()
+-            .put("clientName", "VISIONOS")
+-            .put("clientVersion", VISIONOS_VERSION)
+-            .put("clientScreen", "WATCH")
+-            .put("platform", "MOBILE")
+-        if (visitorData != null) c.put("visitorData", visitorData)
+-        c.put("deviceMake", "Apple")
+-            .put("deviceModel", VISIONOS_DEVICE_MODEL)
+-            .put("osName", "visionOS")
+-            .put("osVersion", VISIONOS_OS_VERSION)
+-            .put("hl", hl())
+-            .put("gl", gl())
+-            .put("utcOffsetMinutes", 0)
+-        return JSONObject()
+-            .put("client", c)
+-            .put("request", JSONObject().put("internalExperimentFlags", JSONArray()).put("useSsl", true))
+-            .put("user", JSONObject().put("lockedSafetyMode", false))
+-    }
+-
 -    private fun playerContext(client: PlayerClient): JSONObject {
 +    private fun playerContext(client: PlayerClient, visitor: String?): JSONObject {
          val c = JSONObject()
@@ -348,7 +428,7 @@ index 2be0438..264d089 100644
              .put("clientVersion", client.version)
              .put("hl", hl())
              .put("gl", gl())
-             .put("userAgent", client.ua)
+-            .put("userAgent", client.ua)
 -        if (client.name == "IOS") {
 -            c.put("deviceMake", "Apple")
 -                .put("deviceModel", "iPhone16,2")
@@ -358,10 +438,19 @@ index 2be0438..264d089 100644
 -            c.put("osName", "Android")
 -                .put("osVersion", "14")
 -                .put("androidSdkVersion", 34)
--        }
++            .put("userAgent", userAgent(client))
 +        client.context.forEach { (key, value) -> c.put(key, value) }
 +        if (visitor != null) c.put("visitorData", visitor)
-         return JSONObject().put("client", c)
++        val context = JSONObject().put("client", c)
++        if (client.gapis) {
++            // NewPipe sends no userAgent inside this client's context
++            c.remove("userAgent")
++            context
++                .put("request", JSONObject().put("internalExperimentFlags", JSONArray()).put("useSsl", true))
++                .put("user", JSONObject().put("lockedSafetyMode", false))
+         }
+-        return JSONObject().put("client", c)
++        return context
      }
  
 -    private fun post(endpoint: String, body: JSONObject, web: Boolean, client: PlayerClient? = null): JSONObject {
@@ -383,23 +472,91 @@ index 2be0438..264d089 100644
 +        web: Boolean,
 +        client: PlayerClient? = null,
 +        visitor: String? = null,
++        query: String = "",
 +    ): JSONObject {
          val builder = Request.Builder()
-             .url("$BASE/$endpoint?prettyPrint=false")
+-            .url("$BASE/$endpoint?prettyPrint=false")
++            .url("${if (client?.gapis == true) GAPIS_BASE else BASE}/$endpoint?prettyPrint=false$query")
              .post(body.toString().toRequestBody(JSON))
-@@ -93,6 +101,8 @@ object InnerTube {
-             builder.header("User-Agent", client!!.ua)
-                 .header("X-YouTube-Client-Name", client.headerId)
-                 .header("X-YouTube-Client-Version", client.version)
-+            if (client.needsVisitorData) builder.header("Origin", "https://www.youtube.com")
-+            if (visitor != null) builder.header("X-Goog-Visitor-Id", visitor)
+             .header("Content-Type", "application/json")
+         if (web) {
+@@ -145,9 +119,15 @@ object InnerTube {
+             // valid for youtubei endpoints; the account is used via GoogleApi (Data API)
+             // and every InnerTube request stays anonymous.
+         } else {
+-            builder.header("User-Agent", client!!.ua)
+-                .header("X-YouTube-Client-Name", client.headerId)
+-                .header("X-YouTube-Client-Version", client.version)
++            builder.header("User-Agent", userAgent(client!!))
++            if (client.gapis) {
++                builder.header("X-Goog-Api-Format-Version", "2")
++            } else {
++                builder.header("X-YouTube-Client-Name", client.headerId)
++                    .header("X-YouTube-Client-Version", client.version)
++                if (client.needsVisitorData) builder.header("Origin", "https://www.youtube.com")
++                if (visitor != null) builder.header("X-Goog-Visitor-Id", visitor)
++            }
          }
          Net.client.newCall(builder.build()).execute().use { resp ->
              if (!resp.isSuccessful) throw IOException("$endpoint HTTP ${resp.code}")
-@@ -103,12 +113,13 @@ object InnerTube {
+@@ -157,66 +137,16 @@ object InnerTube {
+ 
      // ---- endpoints ----
  
-     fun player(videoId: String, client: PlayerClient): JSONObject {
+-    @Volatile private var visitorData: String? = null
+-    @Volatile private var visitorDataAt = 0L
+-    private const val VISITOR_TTL_MS = 30 * 60 * 1000L
+-
+-    private fun gapisHeaders(b: Request.Builder, client: PlayerClient): Request.Builder =
+-        b.header("Content-Type", "application/json")
+-            .header("User-Agent", client.ua)
+-            .header("X-Goog-Api-Format-Version", "2")
+-
+-    /** visitorData is required for valid VISIONOS player responses (NewPipe fetches it per request; we cache it). */
+-    private fun visitorDataFor(client: PlayerClient, force: Boolean = false): String? {
+-        val now = System.currentTimeMillis()
+-        visitorData?.let { if (!force && now - visitorDataAt < VISITOR_TTL_MS) return it }
+-        return try {
+-            val body = JSONObject().put("context", visionOsContext(null))
+-            val req = gapisHeaders(Request.Builder(), client)
+-                .url("$GAPIS_BASE/visitor_id?prettyPrint=false")
+-                .post(body.toString().toRequestBody(JSON))
+-                .build()
+-            Net.client.newCall(req).execute().use { resp ->
+-                if (!resp.isSuccessful) return null
+-                val vd = JSONObject(resp.body!!.string())
+-                    .optJSONObject("responseContext")?.optString("visitorData").orEmpty()
+-                if (vd.isEmpty()) null else vd.also { visitorData = it; visitorDataAt = now }
+-            }
+-        } catch (e: Exception) {
+-            android.util.Log.w("WTStream", "visitor_id failed: ${e.message}")
+-            null
+-        }
+-    }
+-
+-    /** [cpn] is required for [PlayerClient.gapis] clients and ignored otherwise. */
+     fun player(videoId: String, client: PlayerClient, cpn: String? = null): JSONObject {
+-        if (client.gapis) {
+-            val vd = visitorDataFor(client) ?: throw IOException("visitorData unavailable")
+-            val body = JSONObject()
+-                .put("context", visionOsContext(vd))
+-                .put("videoId", videoId)
+-                .put("cpn", cpn ?: newCpn())
+-                .put("contentCheckOk", true)
+-                .put("racyCheckOk", true)
+-            val req = gapisHeaders(Request.Builder(), client)
+-                .url("$GAPIS_BASE/player?prettyPrint=false&t=${randomId(12)}&id=$videoId")
+-                .post(body.toString().toRequestBody(JSON))
+-                .build()
+-            Net.client.newCall(req).execute().use { resp ->
+-                if (!resp.isSuccessful) {
+-                    // A stale visitorData is the usual cause of a 4xx here; drop it.
+-                    if (resp.code in 400..403) visitorData = null
+-                    throw IOException("player HTTP ${resp.code}")
+-                }
+-                return JSONObject(resp.body!!.string())
+-            }
+-        }
 +        val visitor = if (client.needsVisitorData) visitorFor(client) else null
          val body = JSONObject()
 -            .put("context", playerContext(client))
@@ -408,7 +565,9 @@ index 2be0438..264d089 100644
              .put("contentCheckOk", true)
              .put("racyCheckOk", true)
 -        return post("player", body, web = false, client = client)
-+        return post("player", body, web = false, client = client, visitor = visitor)
++        if (cpn != null) body.put("cpn", cpn)
++        val query = if (client.gapis) "&t=${randomId(12)}&id=$videoId" else ""
++        return post("player", body, web = false, client = client, visitor = visitor, query = query)
      }
  
      fun search(query: String, params: String? = null): JSONObject {
@@ -510,11 +669,24 @@ index 47f580f..1ceded3 100644
                              colors = ButtonDefaults.secondaryButtonColors(),
                              modifier = Modifier.size(32.dp),
                          ) { Icon(Icons.Filled.Info, contentDescription = "Details", modifier = Modifier.size(16.dp)) }
+diff --git a/app/src/main/java/com/wateruse/weartube/player/RangedDataSource.kt b/app/src/main/java/com/wateruse/weartube/player/RangedDataSource.kt
+index ee98b5e..a6dbf98 100644
+--- a/app/src/main/java/com/wateruse/weartube/player/RangedDataSource.kt
++++ b/app/src/main/java/com/wateruse/weartube/player/RangedDataSource.kt
+@@ -50,7 +50,7 @@ class RangedDataSource : BaseDataSource(/* isNetwork = */ true) {
+          * current URLs (googlevideo cross-checks). Set per resolved bundle.
+          */
+         @Volatile
+-        var streamUserAgent: String = InnerTube.playerClients.first().ua
++        var streamUserAgent: String = InnerTube.userAgent(InnerTube.playerClients.first())
+     }
+ 
+     private var spec: DataSpec? = null
 diff --git a/app/src/main/java/com/wateruse/weartube/player/StreamResolver.kt b/app/src/main/java/com/wateruse/weartube/player/StreamResolver.kt
-index 7b42ccd..64d46cf 100644
+index 081dc26..0644319 100644
 --- a/app/src/main/java/com/wateruse/weartube/player/StreamResolver.kt
 +++ b/app/src/main/java/com/wateruse/weartube/player/StreamResolver.kt
-@@ -1,24 +1,25 @@
+@@ -1,25 +1,25 @@
  package com.wateruse.weartube.player
  
 +import com.wateruse.weartube.data.AudioTrack
@@ -533,7 +705,8 @@ index 7b42ccd..64d46cf 100644
   * Turns a videoId into playable stream URLs.
   *
 - * Rules carried over from WristTube (all measured, don't relitigate):
-- *  - iOS client pinned to 20.10.4 first; newest client versions withhold URLs (SABR).
+- *  - VISIONOS (NewPipe's current client) first; falls back to the pinned ANDROID 20.10.38,
+- *    then IOS 20.10.4 — newest ANDROID/IOS versions withhold URLs (SABR).
 + * Rules:
 + *  - Clients are tried in [com.wateruse.weartube.data.ClientConfig] order.
   *  - H.264 (avc1) video + AAC (mp4a) audio only.
@@ -545,17 +718,19 @@ index 7b42ccd..64d46cf 100644
   *  - The player request stays anonymous. Never attach cookies or auth.
   */
  object StreamResolver {
-@@ -33,6 +34,9 @@ object StreamResolver {
+@@ -34,6 +34,11 @@ object StreamResolver {
       */
      private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<StreamBundle>>()
      private val inFlightLock = Any()
 +    /** Picked audio track per video; survives URL rotation, not an app restart. */
 +    private val pickedTrack = java.util.concurrent.ConcurrentHashMap<String, String>()
 +
++    private val N_PARAM = Regex("[?&]n=")
++
      private const val FRESH_MS = 4 * 60 * 60 * 1000L // stream URLs last ~6h; refresh well before
  
      /**
-@@ -58,16 +62,39 @@ object StreamResolver {
+@@ -59,6 +64,24 @@ object StreamResolver {
          }
          if (!mine) return@withContext (synchronized(inFlightLock) { inFlight[videoId] }!!).await()
          try {
@@ -580,30 +755,32 @@ index 7b42ccd..64d46cf 100644
          var lastReason = "No playable stream"
          val clients = InnerTube.playerClients
          for (offset in clients.indices) {
-             val index = (startClient + offset) % clients.size
+@@ -66,10 +89,15 @@ object StreamResolver {
              val client = clients[index]
              try {
--                val resp = InnerTube.player(videoId, client)
+                 val cpn = if (client.gapis) InnerTube.newCpn() else null
+-                val resp = InnerTube.player(videoId, client, cpn)
 -                val status = resp.optJSONObject("playabilityStatus")
 -                val ok = status?.optString("status") == "OK"
 -                if (!ok) {
-+                var resp = InnerTube.player(videoId, client)
++                var resp = InnerTube.player(videoId, client, cpn)
 +                var status = resp.optJSONObject("playabilityStatus")
 +                if (client.needsVisitorData && status?.optString("status") == "LOGIN_REQUIRED") {
 +                    // stale or missing visitor id: get a new one, retry once
 +                    InnerTube.resetVisitor()
-+                    resp = InnerTube.player(videoId, client)
++                    resp = InnerTube.player(videoId, client, cpn)
 +                    status = resp.optJSONObject("playabilityStatus")
 +                }
 +                if (status?.optString("status") != "OK") {
                      android.util.Log.w(
                          "WTStream",
                          "client ${client.name}/${client.version} refused $videoId: " +
-@@ -77,30 +104,41 @@ object StreamResolver {
+@@ -79,38 +107,55 @@ object StreamResolver {
                          ?: status?.optString("status") ?: "Not playable"
                      continue
                  }
--                val bundle = buildBundle(videoId, resp, index, client.ua) ?: continue
+-                val bundle = buildBundle(videoId, resp, index, client.ua, cpn) ?: continue
++                if (cpn != null) appendCpn(resp, cpn)
 +                val bundle = buildBundle(videoId, resp, index, client) ?: continue
                  android.util.Log.i("WTStream", "resolved $videoId via ${client.name}/${client.version} (idx $index)")
 -                synchronized(cache) { cache[videoId] = bundle }
@@ -621,10 +798,24 @@ index 7b42ccd..64d46cf 100644
 -        throw err
 -        } finally {
 -            synchronized(inFlightLock) { inFlight.remove(videoId) }
--        }
 +        return null to lastReason
 +    }
 +
++    /** NewPipe appends the request's cpn to every stream URL it received. */
++    private fun appendCpn(resp: JSONObject, cpn: String) {
++        val streaming = resp.optJSONObject("streamingData") ?: return
++        for (key in listOf("formats", "adaptiveFormats")) {
++            val list = streaming.optJSONArray(key) ?: continue
++            for (i in 0 until list.length()) {
++                val f = list.optJSONObject(i) ?: continue
++                val url = f.optString("url")
++                if (url.isNotEmpty()) f.put("url", "$url&cpn=$cpn")
++            }
+         }
+     }
+ 
+-    fun invalidate(videoId: String) {
+-        synchronized(cache) { cache.remove(videoId) }
 +    /** Switch the audio language; the returned bundle's choices use that track. */
 +    fun selectAudioTrack(bundle: StreamBundle, trackId: String): StreamBundle {
 +        val track = bundle.audioTracks.firstOrNull { it.id == trackId } ?: return bundle
@@ -643,50 +834,82 @@ index 7b42ccd..64d46cf 100644
 +        return updated
      }
  
-     fun invalidate(videoId: String) {
-         synchronized(cache) { cache.remove(videoId) }
+-    /** NewPipe appends the request's cpn to every stream URL of the client that issued it. */
+-    private fun JSONObject.streamUrl(cpn: String?): String {
+-        val u = optString("url")
+-        return if (u.isEmpty() || cpn == null) u else "$u&cpn=$cpn"
++    fun invalidate(videoId: String) {
++        synchronized(cache) { cache.remove(videoId) }
      }
  
--    private fun buildBundle(videoId: String, resp: JSONObject, clientIndex: Int, streamUa: String): StreamBundle? {
+-    private fun buildBundle(
+-        videoId: String, resp: JSONObject, clientIndex: Int, streamUa: String, cpn: String? = null,
+-    ): StreamBundle? {
 +    private fun buildBundle(videoId: String, resp: JSONObject, clientIndex: Int, client: PlayerClient): StreamBundle? {
          val streaming = resp.optJSONObject("streamingData") ?: return null
          val details = resp.optJSONObject("videoDetails")
          val title = details?.optString("title").orEmpty()
-@@ -125,8 +163,15 @@ object StreamResolver {
+@@ -124,7 +169,7 @@ object StreamResolver {
+         streaming.optJSONArray("formats")?.let { formats ->
+             for (i in 0 until formats.length()) {
+                 val f = formats.optJSONObject(i) ?: continue
+-                val url = f.streamUrl(cpn)
++                val url = f.optString("url")
+                 if (url.isEmpty()) continue
+                 val mime = f.optString("mimeType")
+                 if (f.optInt("itag") == 18 || (mime.contains("avc1") && mime.contains("mp4a"))) {
+@@ -135,8 +180,15 @@ object StreamResolver {
          }
  
          val adaptive = streaming.optJSONArray("adaptiveFormats")
--        val audioUrl = pickAudio(adaptive)
+-        val audioUrl = pickAudio(adaptive, cpn)
+-        val videoByHeight = pickVideos(adaptive, cpn)
 +        val tracks = audioTracks(adaptive)
 +        val track = tracks.firstOrNull { it.id == pickedTrack[videoId] }
 +            ?: tracks.firstOrNull { it.isOriginal }
 +            ?: tracks.firstOrNull { it.isDefault }
 +            ?: tracks.firstOrNull()
 +        val audioUrl = track?.url ?: pickUntaggedAudio(adaptive)
-         val videoByHeight = pickVideos(adaptive)
++        val videoByHeight = pickVideos(adaptive)
 +        // With several languages the muxed stream may be the wrong one: don't offer it.
 +        if (tracks.size > 1 && videoByHeight.isNotEmpty()) muxedUrl = null
  
          if (muxedUrl != null) {
              choices.add(StreamChoice(label = "360p", height = 360, muxedUrl = muxedUrl, videoUrl = null, audioUrl = null))
-@@ -142,7 +187,10 @@ object StreamResolver {
+@@ -152,18 +204,24 @@ object StreamResolver {
          }
          if (choices.isEmpty()) return null
          choices.sortByDescending { it.height }
 -        return StreamBundle(videoId, title, channel, durationSec, choices, clientIndex, streamUa)
 +        return StreamBundle(
-+            videoId, title, channel, durationSec, choices, clientIndex, client.ua,
-+            audioTracks = tracks, audioTrackId = track?.id, budgeted = client.budgeted,
++            videoId, title, channel, durationSec, choices, clientIndex, InnerTube.userAgent(client),
++            audioTracks = tracks, audioTrackId = track?.id, // an `n` parameter we cannot decipher means the URL is throttled after all
++            budgeted = client.budgeted || choices.any { c ->
++                listOfNotNull(c.videoUrl, c.audioUrl).any { N_PARAM.containsMatchIn(it) }
++            },
 +        )
      }
  
      /** height -> url for H.264 video-only streams, best (highest bitrate) per height, capped at 480. */
-@@ -164,41 +212,50 @@ object StreamResolver {
+-    private fun pickVideos(adaptive: JSONArray?, cpn: String?): Map<Int, String> {
++    private fun pickVideos(adaptive: JSONArray?): Map<Int, String> {
+         adaptive ?: return emptyMap()
+         val best = HashMap<Int, Pair<Long, String>>()
+         for (i in 0 until adaptive.length()) {
+             val f = adaptive.optJSONObject(i) ?: continue
+             val mime = f.optString("mimeType")
+             if (!mime.startsWith("video/mp4") || !mime.contains("avc1")) continue
+-            val url = f.streamUrl(cpn)
++            val url = f.optString("url")
+             if (url.isEmpty()) continue
+             val height = f.optInt("height")
+             if (height !in listOf(144, 240, 360, 480)) continue
+@@ -174,41 +232,50 @@ object StreamResolver {
          return best.mapValues { it.value.second }
      }
  
 -    /** Device language -> audioIsDefault -> lowest bitrate (untagged formats compete on bitrate). */
--    private fun pickAudio(adaptive: JSONArray?): String? {
+-    private fun pickAudio(adaptive: JSONArray?, cpn: String?): String? {
 -        adaptive ?: return null
 -        data class A(val url: String, val bitrate: Long, val langMatch: Boolean, val isDefault: Boolean, val tagged: Boolean)
 -        val lang = Locale.getDefault().language
@@ -695,7 +918,7 @@ index 7b42ccd..64d46cf 100644
 -            val f = adaptive.optJSONObject(i) ?: continue
 -            val mime = f.optString("mimeType")
 -            if (!mime.startsWith("audio/mp4") || !mime.contains("mp4a")) continue
--            val url = f.optString("url")
+-            val url = f.streamUrl(cpn)
 -            if (url.isEmpty()) continue
 -            // itags 599/600 are the "ultralow" AAC/Opus DRC renditions. They are the
 -            // lowest-bitrate mp4a entries, so a naive cheapest-wins pick lands on them,
@@ -764,10 +987,43 @@ index 7b42ccd..64d46cf 100644
      fun choose(bundle: StreamBundle, preferredHeight: Int, audioOnly: Boolean): StreamChoice {
          if (audioOnly) bundle.choices.firstOrNull { it.height == 0 }?.let { return it }
 diff --git a/app/src/main/java/com/wateruse/weartube/player/StreamUrls.kt b/app/src/main/java/com/wateruse/weartube/player/StreamUrls.kt
-index c58bc2f..ae5ecd1 100644
+index 828ed88..ae5ecd1 100644
 --- a/app/src/main/java/com/wateruse/weartube/player/StreamUrls.kt
 +++ b/app/src/main/java/com/wateruse/weartube/player/StreamUrls.kt
-@@ -64,6 +64,8 @@ object StreamUrls {
+@@ -38,26 +38,6 @@ object StreamUrls {
+     private const val BUDGET_FLOOR = 192L shl 10
+     private const val BUDGET_CEILING = 2048L shl 10
+ 
+-    /**
+-     * VISIONOS URLs (`c=VISIONOS`) that carry no `n` throttling parameter are not subject to
+-     * the 0.5–2MB cap measured on the pinned ANDROID/IOS URLs. They start with a large budget
+-     * and may grow far beyond the old ceiling. This is a bet, not a measurement: a 403 still
+-     * halves the budget and rotates exactly as before, so a wrong guess degrades to the old
+-     * behaviour instead of breaking playback.
+-     */
+-    private const val OPEN_BUDGET_START = 16L shl 20
+-    private const val OPEN_BUDGET_CEILING = 128L shl 20
+-
+-    private val N_PARAM = Regex("[?&]n=")
+-    private val C_VISIONOS = Regex("[?&]c=VISIONOS(&|$)")
+-
+-    private fun looksUnthrottled(url: String) =
+-        C_VISIONOS.containsMatchIn(url) && !N_PARAM.containsMatchIn(url)
+-
+-    /** True when [url] is VISIONOS-issued but still has an `n` param we cannot decipher. */
+-    private fun needsNDecipher(url: String) =
+-        C_VISIONOS.containsMatchIn(url) && N_PARAM.containsMatchIn(url)
+-
+     /** Minimum gap between player API calls for one video (bot-check safety). */
+     private const val ROTATE_MIN_GAP_MS = 4_000L
+     private const val PREFETCH_MIN_GAP_MS = 3_000L
+@@ -79,12 +59,13 @@ object StreamUrls {
+         var spare: String? = null,
+         var budgetUsed: Long = 0,
+         var budget: Long = BUDGET_START,
+-        var ceiling: Long = BUDGET_CEILING,
+         var lastRotateAt: Long = 0,
+         var prefetching: Boolean = false,
      )
  
      private val states = HashMap<String, State>()
@@ -776,7 +1032,7 @@ index c58bc2f..ae5ecd1 100644
      private val lock = Any()
      /** Player-API pacing is per video: the tracks share one upstream budget of goodwill. */
      private val lastCallAt = HashMap<String, Long>()
-@@ -105,7 +107,8 @@ object StreamUrls {
+@@ -126,7 +107,8 @@ object StreamUrls {
          clearRateLimit()
      }
  
@@ -786,17 +1042,35 @@ index c58bc2f..ae5ecd1 100644
  
      /** Bytes served by the URL currently in hand (0 right after a rotation). */
      fun bytesServedOnCurrentUrl(videoId: String, kind: Kind, height: Int): Long {
-@@ -147,7 +150,7 @@ object StreamUrls {
+@@ -167,11 +149,8 @@ object StreamUrls {
+     fun urlForRead(videoId: String, kind: Kind, height: Int, count: Long): String? {
          val st = state(videoId, kind, height)
          synchronized(st) {
-             if (st.url == null) st.url = fetchFresh(videoId, kind, height)
+-            if (st.url == null) {
+-                st.url = fetchFresh(videoId, kind, height)
+-                st.url?.let { adoptBudgetFor(it, st, videoId, kind) }
+-            }
 -            if (isUnthrottled(kind)) return st.url
++            if (st.url == null) st.url = fetchFresh(videoId, kind, height)
 +            if (isUnthrottled(videoId, kind)) return st.url
  
              if (st.budgetUsed + count > st.budget) {
                  val spare = st.spare
-@@ -172,10 +175,11 @@ object StreamUrls {
+@@ -194,27 +173,17 @@ object StreamUrls {
+         }
+     }
  
+-    private fun adoptBudgetFor(url: String, st: State, videoId: String, kind: Kind) {
+-        if (looksUnthrottled(url)) {
+-            st.budget = OPEN_BUDGET_START
+-            st.ceiling = OPEN_BUDGET_CEILING
+-            Log.i("WTStream", "VISIONOS $kind url for $videoId has no n param: open budget")
+-        } else if (needsNDecipher(url)) {
+-            // Would need the JS player's n-transform (NewPipeExtractor + Rhino) to be unthrottled.
+-            Log.w("WTStream", "VISIONOS $kind url for $videoId carries n param: keeping tight budget")
+-        }
+-    }
+-
      /** Record a successful read; eases the budget up while reads keep landing. */
      fun onRead(videoId: String, kind: Kind, height: Int, bytes: Long) {
 -        if (isUnthrottled(kind)) return
@@ -807,8 +1081,26 @@ index c58bc2f..ae5ecd1 100644
 +            if (isUnthrottled(videoId, kind)) return
              // Double rather than inch upward: each rotation costs a player API
              // request, so a budget that climbs slowly makes API traffic dwarf media.
-             if (st.budgetUsed >= st.budget / 2 && st.budget < BUDGET_CEILING) {
-@@ -258,7 +262,9 @@ object StreamUrls {
+-            if (st.budgetUsed >= st.budget / 2 && st.budget < st.ceiling) {
+-                st.budget = minOf(st.ceiling, st.budget * 2)
++            if (st.budgetUsed >= st.budget / 2 && st.budget < BUDGET_CEILING) {
++                st.budget = minOf(BUDGET_CEILING, st.budget * 2)
+             }
+         }
+     }
+@@ -227,11 +196,6 @@ object StreamUrls {
+         val st = state(videoId, kind, height)
+         synchronized(st) {
+             st.budget = maxOf(BUDGET_FLOOR, st.budget / 2)
+-            // A refusal disproves the open-budget bet for this track: back to the measured cap.
+-            if (st.ceiling > BUDGET_CEILING) {
+-                st.ceiling = BUDGET_CEILING
+-                st.budget = minOf(st.budget, BUDGET_CEILING)
+-            }
+             val spare = st.spare
+             if (spare != null) {
+                 st.url = spare
+@@ -298,7 +262,9 @@ object StreamUrls {
                  }
              }
          }
@@ -819,7 +1111,7 @@ index c58bc2f..ae5ecd1 100644
          // Re-check: while we waited on the pace gate, a sibling may have resolved.
          synchronized(callLock) {
              recentBundle[videoId]?.let { (at, b) ->
-@@ -268,8 +274,9 @@ object StreamUrls {
+@@ -308,8 +274,9 @@ object StreamUrls {
              }
          }
          return try {
@@ -895,26 +1187,30 @@ index b881df9..efe38e4 100644
                      onClick = { onOpenComments(videoId) },
 diff --git a/config/clients.json b/config/clients.json
 new file mode 100644
-index 0000000..ca5d762
+index 0000000..ac5bc68
 --- /dev/null
 +++ b/config/clients.json
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,50 @@
 +{
 +  "schema": 1,
 +  "clients": [
 +    {
 +      "name": "VISIONOS",
-+      "version": "1.02",
++      "version": "1.04",
 +      "id": "101",
-+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
++      "userAgent": "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; {gl})",
 +      "context": {
++        "clientScreen": "WATCH",
++        "platform": "MOBILE",
 +        "deviceMake": "Apple",
 +        "deviceModel": "RealityDevice17,1",
 +        "osName": "visionOS",
-+        "osVersion": "26.5.23O471"
++        "osVersion": "26.6.0.23O770",
++        "utcOffsetMinutes": 0
 +      },
 +      "needsVisitorData": true,
-+      "budgeted": false
++      "budgeted": false,
++      "gapis": true
 +    },
 +    {
 +      "name": "ANDROID",
@@ -947,84 +1243,53 @@ index 0000000..ca5d762
 +}
 diff --git a/tools/update_clients.py b/tools/update_clients.py
 new file mode 100644
-index 0000000..74dcfdb
+index 0000000..9d72f20
 --- /dev/null
 +++ b/tools/update_clients.py
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,47 @@
 +#!/usr/bin/env python3
-+"""Refresh config/clients.json from yt-dlp's client table.
++"""Refresh the VisionOS values in config/clients.json from NewPipeExtractor.
 +
-+yt-dlp is patched within days when YouTube changes something. We take only the
-+clients that need neither a PO token nor a JavaScript player, because WearTube
-+has neither. The file is read as data (ast); nothing from yt-dlp is executed.
-+
-+Usage: update_clients.py <_base.py> <_video.py> [config/clients.json]
++Usage: update_clients.py <ClientsConstants.java> [config/clients.json]
++The Java file is only searched for string constants; nothing is executed.
 +"""
-+import ast
 +import json
++import re
 +import sys
 +
-+CONTEXT_KEYS = ("deviceMake", "deviceModel", "osName", "osVersion", "androidSdkVersion")
 +
-+
-+def assigned(tree, name):
-+    for node in ast.walk(tree):
-+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
-+            return node.value
-+    raise SystemExit(f"{name} not found: yt-dlp changed its layout")
-+
-+
-+def usable_clients(base_src, video_src):
-+    """Clients from yt-dlp that work without PO token or JS, preferred first."""
-+    table = assigned(ast.parse(base_src), "INNERTUBE_CLIENTS")
-+    entries = {k.value: v for k, v in zip(table.keys, table.values) if isinstance(k, ast.Constant)}
-+    preferred = list(ast.literal_eval(assigned(ast.parse(video_src), "_DEFAULT_JSLESS_CLIENTS")))
-+    out = []
-+    for name in dict.fromkeys(preferred + ["visionos"]):
-+        node = entries.get(name)
-+        if node is None:
-+            continue
-+        fields = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
-+        js = fields.get("REQUIRE_JS_PLAYER")
-+        if js is None or ast.literal_eval(js) is not False or "GVS_PO_TOKEN_POLICY" in fields:
-+            continue
-+        client = ast.literal_eval(fields["INNERTUBE_CONTEXT"])["client"]
-+        out.append({
-+            "name": client["clientName"],
-+            "version": client["clientVersion"],
-+            "id": str(ast.literal_eval(fields["INNERTUBE_CONTEXT_CLIENT_NAME"])),
-+            "userAgent": client["userAgent"],
-+            "context": {k: client[k] for k in CONTEXT_KEYS if k in client},
-+            "needsVisitorData": True,
-+            "budgeted": False,
-+        })
-+    return out
-+
-+
-+def merge(current, fresh):
-+    """New preferred clients first, then the existing byte-budgeted fallbacks."""
-+    names = {c["name"] for c in fresh}
-+    fallbacks = [c for c in current["clients"] if c.get("budgeted", True) and c["name"] not in names]
-+    return {"schema": 1, "clients": (fresh + fallbacks)[:6]}
++def constant(source, name):
++    match = re.search(r'\b%s\s*=\s*"([A-Za-z0-9._,]{1,40})"\s*;' % name, source)
++    if not match:
++        raise SystemExit(f"{name} not found: NewPipe changed its client; config left unchanged")
++    return match.group(1)
 +
 +
 +def main():
-+    base, video = (open(p, encoding="utf-8").read() for p in sys.argv[1:3])
-+    path = sys.argv[3] if len(sys.argv) > 3 else "config/clients.json"
-+    fresh = usable_clients(base, video)
-+    if not fresh:
-+        # Keep the old file and fail loudly: this needs a code change.
-+        raise SystemExit("yt-dlp no longer has a client without PO token/JS; config left unchanged")
++    source = open(sys.argv[1], encoding="utf-8").read()
++    path = sys.argv[2] if len(sys.argv) > 2 else "config/clients.json"
++    version = constant(source, "VISIONOS_CLIENT_VERSION")
++    model = constant(source, "VISIONOS_DEVICE_MODEL")
++    os_version = constant(source, "VISIONOS_VERSION")
++    ua_os = constant(source, "VISIONOS_USER_AGENT_VERSION")
 +    with open(path, encoding="utf-8") as fh:
-+        current = json.load(fh)
-+    updated = merge(current, fresh)
-+    if updated == current:
++        config = json.load(fh)
++    client = next((c for c in config["clients"] if c["name"] == "VISIONOS"), None)
++    if client is None:
++        raise SystemExit("no VISIONOS entry in config")
++    before = json.dumps(config)
++    client["version"] = version
++    client["userAgent"] = (
++        f"com.google.visionos.youtube/{version}({model}; U; CPU visionOS {ua_os} like Mac OS X; {{gl}})"
++    )
++    client["context"].update(deviceModel=model, osVersion=os_version)
++    if json.dumps(config) == before:
 +        print("no change")
 +        return
 +    with open(path, "w", encoding="utf-8") as fh:
-+        json.dump(updated, fh, indent=2)
++        json.dump(config, fh, indent=2)
 +        fh.write("\n")
-+    print("updated:", ", ".join(f"{c['name']} {c['version']}" for c in updated["clients"]))
++    print("updated: VISIONOS", version)
 +
 +
 +if __name__ == "__main__":
