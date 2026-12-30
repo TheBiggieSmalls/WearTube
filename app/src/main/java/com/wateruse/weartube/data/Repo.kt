@@ -39,6 +39,55 @@ object Repo {
         try { InnerTube.suggestions(q) } catch (_: Exception) { emptyList() }
     }
 
+    // ---- YouTube Music ----
+
+    suspend fun musicSearch(query: String): List<Video> = withContext(Dispatchers.IO) {
+        MusicParsers.songs(InnerTube.musicSearch(query))
+    }
+
+    suspend fun musicRadio(videoId: String): List<Video> = withContext(Dispatchers.IO) {
+        MusicParsers.radio(InnerTube.musicRadio(videoId))
+    }
+
+    @Volatile
+    private var musicHomeCache: List<MusicShelf>? = null
+
+    suspend fun musicHome(forceRefresh: Boolean = false): List<MusicShelf> = withContext(Dispatchers.IO) {
+        musicHomeCache?.takeIf { !forceRefresh }
+            ?: MusicParsers.shelves(InnerTube.musicBrowse("FEmusic_home"))
+                .also { if (it.isNotEmpty()) musicHomeCache = it }
+    }
+
+    /**
+     * Songs of a music album or playlist. Albums and public mixes come from the
+     * music catalogue; the account's own (private) playlists only exist for the TV
+     * client, so those go through [playlist].
+     */
+    suspend fun musicList(id: String): List<Video> = withContext(Dispatchers.IO) {
+        val album = id.startsWith("MPRE")
+        val ownFirst = !album && TvAuth.isSignedIn && playlistTitles.containsKey(id)
+        if (!ownFirst) {
+            try {
+                val songs = MusicParsers.songs(InnerTube.musicBrowse(if (album) id else "VL$id"))
+                if (songs.isNotEmpty()) return@withContext songs
+            } catch (e: Exception) {
+                if (album) throw e
+                android.util.Log.w("WTMusic", "music playlist $id failed: ${e.message}")
+            }
+        }
+        if (album) return@withContext emptyList<Video>()
+        var page = playlist(id).second
+        val videos = ArrayList(page.items)
+        var requests = 0
+        while (requests++ < 4) {
+            val token = page.continuation ?: break
+            page = try { playlistMore(token) } catch (_: Exception) { break }
+            videos += page.items
+        }
+        videos.distinctBy { it.id }
+            .map { it.copy(music = true, channel = it.channel.removeSuffix(" - Topic")) }
+    }
+
     // ---- channel ----
 
     suspend fun channel(channelId: String): Pair<Channel, Page<Video>> = withContext(Dispatchers.IO) {

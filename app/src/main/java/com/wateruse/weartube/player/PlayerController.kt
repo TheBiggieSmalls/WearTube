@@ -81,6 +81,9 @@ object PlayerController {
     private var positionJob: Job? = null
     private var pendingPlay: Video? = null
 
+    /** Songs already heard in this run, newest last; powers "previous". */
+    private val previousSongs = ArrayDeque<Video>()
+
     private const val MAX_RECOVERIES = 3
     private const val MAX_DOWNSHIFTS = 3
 
@@ -150,7 +153,7 @@ object PlayerController {
                     StreamResolver.invalidate(v.id)
                     val fresh = StreamResolver.resolve(v.id, forceFresh = true, startClient = fromClient)
                     _bundle.value = fresh
-                    val sel = StreamResolver.choose(fresh, Settings.preferredHeight, Settings.audioOnly)
+                    val sel = chooseFor(v, fresh, _choice.value)
                     prepareAndPlay(v, fresh, sel, resumeAt)
                 } catch (e: Exception) {
                     _error.value = friendlyError(e, "Playback failed")
@@ -178,6 +181,17 @@ object PlayerController {
         }
         recoveries = 0
         downshifts = 0
+        val before = _nowPlaying.value
+        // a queue never carries over between the video and the music side
+        if (before != null && before.music != video.music) {
+            queue.clear()
+            previousSongs.clear()
+        }
+        if (video.music && before != null && before.music && before.id != video.id) {
+            previousSongs.addLast(before)
+            while (previousSongs.size > 50) previousSongs.removeFirst()
+        }
+        if (video.music) _upNext.value = emptyList()
         StreamUrls.forget(video.id)
         _error.value = null
         _isLoading.value = true
@@ -188,13 +202,15 @@ object PlayerController {
             queue = withQueue.filterNot { it.id == video.id }.toMutableList()
         }
         scope.launch {
-            withContext(Dispatchers.IO) { Store.addHistory(video) }
+            withContext(Dispatchers.IO) {
+                if (video.music) Store.addMusicHistory(video) else Store.addHistory(video)
+            }
             try {
                 val bundle = StreamResolver.resolve(video.id)
                 // closed (or replaced) while we were loading
                 if (_nowPlaying.value?.id != video.id) return@launch
                 _bundle.value = bundle
-                val sel = StreamResolver.choose(bundle, Settings.preferredHeight, Settings.audioOnly)
+                val sel = chooseFor(video, bundle, null)
                 val resumeAt = resumePositionMs(video, bundle)
                 prepareAndPlay(video, bundle, sel, resumeAt)
             } catch (e: Exception) {
@@ -203,15 +219,61 @@ object PlayerController {
             }
             // fetch related in the background for Up Next / autoplay
             try {
-                val rel = Repo.related(video.id)
-                _upNext.value = rel
+                if (video.music) {
+                    loadRadio(video)
+                } else {
+                    _upNext.value = Repo.related(video.id)
+                }
             } catch (_: Exception) {
                 _upNext.value = emptyList()
             }
         }
     }
 
+    /**
+     * Music plays audio only, whatever the video settings say, unless a picture
+     * quality was picked for the song that is playing now ([current]).
+     */
+    private fun chooseFor(video: Video, bundle: StreamBundle, current: StreamChoice?): StreamChoice {
+        if (!video.music) {
+            return StreamResolver.choose(bundle, Settings.preferredHeight, Settings.audioOnly)
+        }
+        val picture = current?.height ?: 0
+        return StreamResolver.choose(bundle, picture, audioOnly = picture == 0)
+    }
+
+    /**
+     * When a song starts with nothing queued, fill the queue with its radio. Songs
+     * are then taken from the queue in order, so the radio cannot bounce between two.
+     */
+    private suspend fun loadRadio(song: Video) {
+        if (queue.isNotEmpty()) return
+        val radio = Repo.musicRadio(song.id)
+        if (_nowPlaying.value?.id != song.id || queue.isNotEmpty()) return
+        val heard = previousSongs.map { it.id }.toSet()
+        queue = radio.filterNot { it.id == song.id || it.id in heard }.toMutableList()
+        _upNext.value = queue.toList()
+    }
+
+    /** Restart the song, or go back one when it has only just begun. */
+    fun playPrevious() {
+        val p = player ?: return
+        val current = _nowPlaying.value ?: return
+        val last = previousSongs.removeLastOrNull()
+        if (last == null || p.currentPosition > 4_000) {
+            if (last != null) previousSongs.addLast(last)
+            p.seekTo(0)
+            p.play()
+            return
+        }
+        queue.add(0, current)
+        play(last)
+        // play() noted the song we just left; going back must not count it as heard before
+        previousSongs.removeLastOrNull()
+    }
+
     private fun resumePositionMs(video: Video, bundle: StreamBundle): Long {
+        if (video.music) return 0L   // songs start at the beginning
         val saved = Store.position(video.id)
         if (saved > 5) return saved * 1000L
         // fall back to the account-less watched percent from feed thumbnails
@@ -226,8 +288,9 @@ object PlayerController {
         _choice.value = sel
         RangedDataSource.streamUserAgent = bundle.streamUa.ifEmpty { RangedDataSource.streamUserAgent }
         val meta = MediaMetadata.Builder()
-            .setTitle(bundle.title.ifEmpty { video.title })
-            .setArtist(bundle.channel.ifEmpty { video.channel })
+            // music lists carry the clean song and artist names
+            .setTitle(if (video.music) video.title.ifEmpty { bundle.title } else bundle.title.ifEmpty { video.title })
+            .setArtist(if (video.music) video.channel.ifEmpty { bundle.channel } else bundle.channel.ifEmpty { video.channel })
             .apply { if (video.thumb.isNotEmpty()) setArtworkUri(Uri.parse(video.thumb)) }
             .build()
         p.setMediaSource(buildSource(sel, meta, video.id))
@@ -348,11 +411,15 @@ object PlayerController {
         val pos = p.currentPosition
         val wasPlaying = p.playWhenReady
         _choice.value = sel
-        if (persist) {
+        // a pick on a song is for that song only, it never changes the video settings
+        if (persist && !v.music) {
             Settings.audioOnly = sel.height == 0
             if (sel.height > 0) Settings.preferredHeight = if (sel.muxedUrl != null) 0 else sel.height
         }
-        val meta = MediaMetadata.Builder().setTitle(b.title).setArtist(b.channel).build()
+        val meta = MediaMetadata.Builder()
+            .setTitle(if (v.music) v.title.ifEmpty { b.title } else b.title)
+            .setArtist(if (v.music) v.channel.ifEmpty { b.channel } else b.channel)
+            .build()
         p.setMediaSource(buildSource(sel, meta, v.id))
         p.prepare()
         p.seekTo(pos)
@@ -395,6 +462,18 @@ object PlayerController {
         }
         // nothing in hand: fetch related now rather than ending playback
         val videoId = current ?: return
+        val song = _nowPlaying.value?.takeIf { it.music }
+        if (song != null) {
+            scope.launch {
+                try {
+                    loadRadio(song)
+                } catch (e: Exception) {
+                    android.util.Log.w("WTStream", "radio fetch failed: ${e.message}")
+                }
+                if (_nowPlaying.value?.id == song.id) queue.removeFirstOrNull()?.let { play(it) }
+            }
+            return
+        }
         scope.launch {
             val rel = try {
                 Repo.related(videoId)
@@ -426,6 +505,7 @@ object PlayerController {
         _error.value = null
         _isLoading.value = false
         queue.clear()
+        previousSongs.clear()
     }
 
     private fun startPositionSaver(videoId: String) {
@@ -441,6 +521,7 @@ object PlayerController {
     private fun saveCurrentPosition(ended: Boolean = false) {
         val p = player ?: return
         val v = _nowPlaying.value ?: return
+        if (v.music) return
         val posSec = if (ended) 0L else p.currentPosition / 1000
         scope.launch(Dispatchers.IO) { Store.savePosition(v.id, posSec) }
     }

@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -153,8 +155,10 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
     LaunchedEffect(videoId) {
         PlayerController.ensureService(context)
         val playing = PlayerController.nowPlaying.value?.id
+        // always consumed, so an unused queue cannot attach itself to a later video
+        val queued = NavCache.takeQueue()
         if (playing == null || (!started && playing != videoId)) {
-            PlayerController.play(NavCache.video(videoId), NavCache.takeQueue())
+            PlayerController.play(NavCache.video(videoId), queued)
         }
         started = true
         focusRequester.requestFocus()
@@ -262,7 +266,8 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        bundle?.title ?: v?.title.orEmpty(),
+                        if (v?.music == true && v.title.isNotEmpty()) v.title
+                        else bundle?.title ?: v?.title.orEmpty(),
                         style = MaterialTheme.typography.caption1,
                         textAlign = TextAlign.Center,
                         maxLines = 3,
@@ -270,7 +275,8 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                         modifier = Modifier.padding(horizontal = 24.dp),
                     )
                     Text(
-                        bundle?.channel ?: v?.channel.orEmpty(),
+                        if (v?.music == true && v.channel.isNotEmpty()) v.channel
+                        else bundle?.channel ?: v?.channel.orEmpty(),
                         style = MaterialTheme.typography.caption3,
                         color = MaterialTheme.colors.secondary,
                         textAlign = TextAlign.Center,
@@ -306,7 +312,7 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Chip(
-                    onClick = { PlayerController.play(NavCache.video(videoId)) },
+                    onClick = { PlayerController.play(nowPlaying?.takeIf { it.music } ?: NavCache.video(videoId)) },
                     label = { Text("Retry") },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.padding(top = 8.dp),
@@ -433,7 +439,8 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
         ) {
             Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
                 Text(
-                    bundle?.title ?: nowPlaying?.title.orEmpty(),
+                    nowPlaying?.takeIf { it.music }?.title?.ifEmpty { null }
+                        ?: bundle?.title ?: nowPlaying?.title.orEmpty(),
                     style = MaterialTheme.typography.caption2,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -449,11 +456,19 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // songs get previous/next; seeking is done on the bar below
+                    val song = nowPlaying?.music == true
                     Button(
-                        onClick = { PlayerController.player?.let { it.seekTo((it.currentPosition - 10_000).coerceAtLeast(0)) } },
+                        onClick = {
+                            if (song) PlayerController.playPrevious()
+                            else PlayerController.player?.let { it.seekTo((it.currentPosition - 10_000).coerceAtLeast(0)) }
+                        },
                         colors = ButtonDefaults.secondaryButtonColors(),
                         modifier = Modifier.size(40.dp),
-                    ) { Icon(Icons.Filled.Replay10, contentDescription = "Back 10s") }
+                    ) {
+                        if (song) Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous song")
+                        else Icon(Icons.Filled.Replay10, contentDescription = "Back 10s")
+                    }
                     Button(
                         onClick = {
                             PlayerController.player?.let { p ->
@@ -472,10 +487,16 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                         )
                     }
                     Button(
-                        onClick = { PlayerController.player?.let { it.seekTo(it.currentPosition + 10_000) } },
+                        onClick = {
+                            if (song) PlayerController.playNext()
+                            else PlayerController.player?.let { it.seekTo(it.currentPosition + 10_000) }
+                        },
                         colors = ButtonDefaults.secondaryButtonColors(),
                         modifier = Modifier.size(40.dp),
-                    ) { Icon(Icons.Filled.Forward10, contentDescription = "Forward 10s") }
+                    ) {
+                        if (song) Icon(Icons.Filled.SkipNext, contentDescription = "Next song")
+                        else Icon(Icons.Filled.Forward10, contentDescription = "Forward 10s")
+                    }
                 }
 
                 Column(

@@ -13,6 +13,8 @@ data class Video(
     val thumb: String = "",
     val watchedPercent: Int = 0,
     val isLive: Boolean = false,
+    /** Opened from the YouTube Music screens: plays audio only and autoplays a song radio. */
+    val music: Boolean = false,
 ) {
     /** Thumbnails are derivable from the id, so a card is never blank. */
     val thumbOrFallback: String
@@ -22,6 +24,7 @@ data class Video(
         .put("id", id).put("title", title).put("channel", channel)
         .put("channelId", channelId).put("views", views).put("published", published)
         .put("duration", duration).put("thumb", thumb)
+        .apply { if (music) put("music", true) }
 
     companion object {
         fun fromJson(o: JSONObject) = Video(
@@ -33,6 +36,7 @@ data class Video(
             published = o.optString("published"),
             duration = o.optString("duration"),
             thumb = o.optString("thumb"),
+            music = o.optBoolean("music"),
         )
     }
 }

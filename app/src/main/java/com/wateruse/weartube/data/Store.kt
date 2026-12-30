@@ -74,6 +74,21 @@ object Store {
 
     fun clearHistory() = write("history.json", "[]")
 
+    // ---- recently played music (kept apart from the video history) ----
+
+    fun musicHistory(): List<Video> {
+        val arr = readArray("music_history.json")
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map(Video::fromJson)
+    }
+
+    fun addMusicHistory(song: Video) {
+        val current = musicHistory().filterNot { it.id == song.id }.toMutableList()
+        current.add(0, song)
+        while (current.size > 50) current.removeAt(current.size - 1)
+        val arr = JSONArray(); current.forEach { arr.put(it.toJson()) }
+        write("music_history.json", arr.toString())
+    }
+
     // ---- positions (resume) ----
 
     fun position(videoId: String): Long = readObject("positions.json").optLong(videoId, 0L)

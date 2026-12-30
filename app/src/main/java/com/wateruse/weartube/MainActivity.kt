@@ -26,6 +26,10 @@ import com.wateruse.weartube.ui.ForYouScreen
 import com.wateruse.weartube.ui.HomeScreen
 import com.wateruse.weartube.ui.LibraryScreen
 import com.wateruse.weartube.ui.MiniPlayer
+import com.wateruse.weartube.ui.MusicHomeScreen
+import com.wateruse.weartube.ui.MusicListScreen
+import com.wateruse.weartube.ui.MusicPlaylistsScreen
+import com.wateruse.weartube.ui.MusicResultsScreen
 import com.wateruse.weartube.ui.LibrarySectionScreen
 import com.wateruse.weartube.ui.PlaylistScreen
 import com.wateruse.weartube.ui.ResultsScreen
@@ -188,7 +192,29 @@ private fun WearTubeNav(
                 onOpenChannel = ::openChannel,
                 onOpenSection = { nav.navigate("library/$it") },
                 onSignIn = { nav.navigate("signin") },
+                onOpenMusic = { nav.navigate("music") },
             )
+        }
+        composable("music") {
+            MusicHomeScreen(
+                onPlay = ::openVideo,
+                onOpenList = { nav.navigate("music/list/${enc(it)}") },
+                onOpenPlaylists = { nav.navigate("music/playlists") },
+                onSearch = { if (it.isNotBlank()) nav.navigate("music/results/${enc(it)}") },
+                onBackToVideos = { nav.popBackStack("home", false) },
+            )
+        }
+        composable("music/results/{query}") { entry ->
+            MusicResultsScreen(
+                query = dec(entry.arguments?.getString("query").orEmpty()),
+                onPlay = ::openVideo,
+            )
+        }
+        composable("music/list/{id}") { entry ->
+            MusicListScreen(id = dec(entry.arguments?.getString("id").orEmpty()), onPlay = ::openVideo)
+        }
+        composable("music/playlists") {
+            MusicPlaylistsScreen(onOpenList = { nav.navigate("music/list/${enc(it)}") })
         }
         composable("signin") {
             TvSignInScreen(onSignedIn = { nav.popBackStack() })

@@ -270,6 +270,52 @@ object InnerTube {
     fun nextContinuation(token: String): JSONObject =
         post("next", JSONObject().put("context", webContext()).put("continuation", token), web = true)
 
+    // ---- YouTube Music (catalogue only; streams still come from [player]) ----
+
+    private const val MUSIC_BASE = "https://music.youtube.com/youtubei/v1"
+    private const val MUSIC_VERSION = "1.20260302.03.01"
+    private const val SONGS_ONLY = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+
+    private fun musicPost(endpoint: String, fill: (JSONObject) -> Unit): JSONObject {
+        val context = JSONObject().put(
+            "client", JSONObject()
+                .put("clientName", "WEB_REMIX")
+                .put("clientVersion", MUSIC_VERSION)
+                .put("hl", hl())
+                .put("gl", gl())
+                .put("userAgent", WEB_UA)
+                .put("platform", "DESKTOP")
+        )
+        val body = JSONObject().put("context", context)
+        fill(body)
+        val req = Request.Builder()
+            .url("$MUSIC_BASE/$endpoint?prettyPrint=false")
+            .post(body.toString().toRequestBody(JSON))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", WEB_UA)
+            .header("X-YouTube-Client-Name", "67")
+            .header("X-YouTube-Client-Version", MUSIC_VERSION)
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .build()
+        Net.client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("music $endpoint HTTP ${resp.code}")
+            return JSONObject(resp.body!!.string())
+        }
+    }
+
+    fun musicSearch(query: String): JSONObject =
+        musicPost("search") { it.put("query", query).put("params", SONGS_ONLY) }
+
+    fun musicBrowse(browseId: String): JSONObject =
+        musicPost("browse") { it.put("browseId", browseId) }
+
+    /** "Up next" of a song: its radio mix, as music.youtube.com builds it. */
+    fun musicRadio(videoId: String): JSONObject =
+        musicPost("next") {
+            it.put("videoId", videoId).put("playlistId", "RDAMVM$videoId").put("isAudioOnly", true)
+        }
+
     /** Search suggestions; client=firefox returns plain JSON: ["q", ["s1","s2",...]] */
     fun suggestions(q: String): List<String> {
         val url = "https://suggestqueries-clients6.youtube.com/complete/search" +

@@ -33,9 +33,9 @@ import com.wateruse.weartube.data.Store
 
 private const val KEY_QUERY = "query"
 
-fun searchInputIntent(): Intent {
+fun searchInputIntent(label: String = "Search YouTube"): Intent {
     val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
-    val remoteInput = RemoteInput.Builder(KEY_QUERY).setLabel("Search YouTube").build()
+    val remoteInput = RemoteInput.Builder(KEY_QUERY).setLabel(label).build()
     RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(remoteInput))
     return intent
 }

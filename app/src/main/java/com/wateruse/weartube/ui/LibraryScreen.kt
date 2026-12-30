@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
@@ -53,6 +54,7 @@ fun LibraryScreen(
     onOpenChannel: (String) -> Unit,
     onOpenSection: (String) -> Unit,
     onSignIn: () -> Unit,
+    onOpenMusic: () -> Unit,
 ) {
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
     val context = LocalContext.current
@@ -137,6 +139,15 @@ fun LibraryScreen(
             }
 
             item { SectionHeader("Library") }
+            item {
+                Chip(
+                    onClick = onOpenMusic,
+                    label = { Text("YouTube Music") },
+                    icon = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
+                    colors = ChipDefaults.primaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             item {
                 Chip(
                     onClick = { onOpenSection("foryou") },
