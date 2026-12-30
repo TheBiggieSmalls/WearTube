@@ -12,13 +12,9 @@ import java.util.Locale
 /**
  * Raw InnerTube (youtubei/v1) transport.
  *
- * Client selection rules (hard-won on WristTube + re-measured here 2026-08-18):
- *  - player: OLD PINNED client versions only. Current versions get SABR responses
- *    that withhold every stream URL (ANDROID 20.50+/21.x -> 0/25 URLs; 20.10.38 -> 25/25).
- *  - ANDROID 20.10.38 comes FIRST on this platform: googlevideo enforces per-video
- *    that the transport looks like the claimed client, so claiming IOS from Android's
- *    TLS stack gets 403s on enforced videos (measured: same URL+headers 206 via curl,
- *    403 in-app; dQw4w9WgXcQ grandfathered, n61ULEU7CO0 enforced).
+ * Client selection rules:
+ *  - player: the list comes from [ClientConfig] (VISIONOS first: plain URLs, no
+ *    PO token), with a visitor id.
  *  - The stream request User-Agent must match the client that issued the URLs.
  *  - search/browse/next: WEB client. The player request stays anonymous, always.
  */
@@ -27,13 +23,18 @@ object InnerTube {
     private val JSON = "application/json".toMediaType()
     private const val BASE = "https://www.youtube.com/youtubei/v1"
 
-    data class PlayerClient(val name: String, val version: String, val headerId: String, val ua: String)
+    val playerClients: List<PlayerClient> get() = ClientConfig.clients
 
-    val playerClients = listOf(
-        PlayerClient("ANDROID", "20.10.38", "3", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"),
-        PlayerClient("IOS", "20.10.4", "5", iosUserAgent("20.10.4")),
-        PlayerClient("IOS", "21.32.4", "5", iosUserAgent("21.32.4")),
-    )
+    /**
+     * Anonymous visitor id. Without it VISIONOS answers LOGIN_REQUIRED, typically
+     * from the second video onwards. Fetched once and reused.
+     */
+    @Volatile
+    private var visitorData: String? = null
+
+    fun resetVisitor() {
+        visitorData = null
+    }
 
     private const val WEB_VERSION = "2.20250612.01.00"
     private const val WEB_UA =
@@ -41,9 +42,6 @@ object InnerTube {
 
     private fun hl(): String = Locale.getDefault().language.ifBlank { "en" }
     private fun gl(): String = Locale.getDefault().country.ifBlank { "US" }
-
-    fun iosUserAgent(version: String) =
-        "com.google.ios.youtube/$version (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
     private fun webContext(): JSONObject = JSONObject().put(
         "client", JSONObject()
@@ -55,27 +53,37 @@ object InnerTube {
             .put("platform", "DESKTOP")
     )
 
-    private fun playerContext(client: PlayerClient): JSONObject {
+    private fun playerContext(client: PlayerClient, visitor: String?): JSONObject {
         val c = JSONObject()
             .put("clientName", client.name)
             .put("clientVersion", client.version)
             .put("hl", hl())
             .put("gl", gl())
             .put("userAgent", client.ua)
-        if (client.name == "IOS") {
-            c.put("deviceMake", "Apple")
-                .put("deviceModel", "iPhone16,2")
-                .put("osName", "iPhone")
-                .put("osVersion", "18.3.2.22D82")
-        } else {
-            c.put("osName", "Android")
-                .put("osVersion", "14")
-                .put("androidSdkVersion", 34)
-        }
+        client.context.forEach { (key, value) -> c.put(key, value) }
+        if (visitor != null) c.put("visitorData", visitor)
         return JSONObject().put("client", c)
     }
 
-    private fun post(endpoint: String, body: JSONObject, web: Boolean, client: PlayerClient? = null): JSONObject {
+    private fun visitorFor(client: PlayerClient): String? {
+        visitorData?.let { return it }
+        return try {
+            post("visitor_id", JSONObject().put("context", playerContext(client, null)), web = false, client = client)
+                .optJSONObject("responseContext")?.optString("visitorData")?.ifEmpty { null }
+                ?.also { visitorData = it }
+        } catch (e: Exception) {
+            android.util.Log.w("WTStream", "visitor id failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun post(
+        endpoint: String,
+        body: JSONObject,
+        web: Boolean,
+        client: PlayerClient? = null,
+        visitor: String? = null,
+    ): JSONObject {
         val builder = Request.Builder()
             .url("$BASE/$endpoint?prettyPrint=false")
             .post(body.toString().toRequestBody(JSON))
@@ -93,6 +101,8 @@ object InnerTube {
             builder.header("User-Agent", client!!.ua)
                 .header("X-YouTube-Client-Name", client.headerId)
                 .header("X-YouTube-Client-Version", client.version)
+            if (client.needsVisitorData) builder.header("Origin", "https://www.youtube.com")
+            if (visitor != null) builder.header("X-Goog-Visitor-Id", visitor)
         }
         Net.client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("$endpoint HTTP ${resp.code}")
@@ -103,12 +113,13 @@ object InnerTube {
     // ---- endpoints ----
 
     fun player(videoId: String, client: PlayerClient): JSONObject {
+        val visitor = if (client.needsVisitorData) visitorFor(client) else null
         val body = JSONObject()
-            .put("context", playerContext(client))
+            .put("context", playerContext(client, visitor))
             .put("videoId", videoId)
             .put("contentCheckOk", true)
             .put("racyCheckOk", true)
-        return post("player", body, web = false, client = client)
+        return post("player", body, web = false, client = client, visitor = visitor)
     }
 
     fun search(query: String, params: String? = null): JSONObject {

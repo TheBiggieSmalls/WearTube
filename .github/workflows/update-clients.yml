@@ -1,0 +1,27 @@
+name: Update YouTube clients
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read yt-dlp's current client table
+        run: |
+          base=https://raw.githubusercontent.com/yt-dlp/yt-dlp/master/yt_dlp/extractor/youtube
+          curl -fsSL "$base/_base.py" -o "$RUNNER_TEMP/_base.py"
+          curl -fsSL "$base/_video.py" -o "$RUNNER_TEMP/_video.py"
+          python3 -I tools/update_clients.py "$RUNNER_TEMP/_base.py" "$RUNNER_TEMP/_video.py"
+      - name: Commit if changed
+        run: |
+          git diff --quiet config/clients.json && exit 0
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git commit -m "Update YouTube client list from yt-dlp" config/clients.json
+          git push

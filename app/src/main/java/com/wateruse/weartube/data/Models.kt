@@ -107,6 +107,14 @@ data class StreamChoice(
     val audioUrl: String?,      // adaptive audio (also used alone for audio-only)
 )
 
+data class AudioTrack(
+    val id: String,
+    val name: String,
+    val isOriginal: Boolean,
+    val isDefault: Boolean,
+    val url: String,
+)
+
 data class StreamBundle(
     val videoId: String,
     val title: String,
@@ -118,6 +126,10 @@ data class StreamBundle(
     /** User-Agent that MUST accompany stream requests for these URLs. */
     val streamUa: String = "",
     val resolvedAtMs: Long = System.currentTimeMillis(),
+    /** Empty when the video has a single, untagged audio stream. */
+    val audioTracks: List<AudioTrack> = emptyList(),
+    val audioTrackId: String? = null,
+    val budgeted: Boolean = true,
 )
 
 class PlaybackBlockedException(val reason: String) : Exception(reason)

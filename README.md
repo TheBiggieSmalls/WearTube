@@ -50,13 +50,22 @@ committed — back it up if you intend to publish updates.
 WearTube talks to YouTube's InnerTube endpoints directly and plays streams with
 Media3/ExoPlayer. Two details do most of the heavy lifting:
 
-- **Pinned player client.** Current client versions return SABR responses with no
-  stream URLs at all. The app pins known-good versions and falls back across
-  several clients.
-- **Per-URL byte budgets.** A googlevideo URL serves roughly 0.5–2MB in total and
-  then refuses everything, regardless of how small each range is. The app tracks
-  a budget per URL, prefetches a replacement before it runs out, and swaps
-  transparently underneath ExoPlayer, so a refusal never reaches the decoder.
+- **Player clients are data.** `config/clients.json` lists the InnerTube
+  clients to try (VisionOS first, with a visitor id). The app fetches this file
+  from the repository it was built from, so a client change needs no reinstall.
+  A daily workflow refreshes it from yt-dlp. This cannot fix protocol changes
+  (SABR, mandatory PO tokens); those need new code.
+- **Byte budgets** only apply to the fallback clients; VisionOS URLs are used
+  for the whole video, keeping player requests to a minimum.
+- **Audio language.** The original track plays by default; other languages are
+  under Info → Audio language.
+
+## Building on GitHub
+
+Run the *Build APK* workflow in your fork and download the `WearTube-apk`
+artifact. To keep the same signature between builds, store your keystore
+(store/key password `android`, alias `weartube`) base64-encoded in the
+`KEYSTORE_BASE64` repository secret.
 
 ## Notes
 
