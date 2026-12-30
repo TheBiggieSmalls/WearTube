@@ -50,16 +50,22 @@ committed — back it up if you intend to publish updates.
 WearTube talks to YouTube's InnerTube endpoints directly and plays streams with
 Media3/ExoPlayer. Two details do most of the heavy lifting:
 
-- **Player clients.** The app first asks for streams as NewPipe's current VISIONOS
-  client (youtubei.googleapis.com, visitorData, per-request `cpn`). If that is
-  refused it falls back to pinned ANDROID/IOS versions, because current
-  ANDROID/IOS versions return SABR responses with no stream URLs at all.
-- **Per-URL byte budgets.** A googlevideo URL serves roughly 0.5–2MB in total and
-  then refuses everything, regardless of how small each range is. The app tracks
-  a budget per URL, prefetches a replacement before it runs out, and swaps
-  transparently underneath ExoPlayer, so a refusal never reaches the decoder.
-  VISIONOS URLs without an `n` throttling parameter start with a much larger
-  budget; the first refusal puts that track back on the measured cap.
+- **Player clients are data.** `config/clients.json` lists the InnerTube
+  clients to try (VisionOS first, with a visitor id). The app fetches this file
+  from the repository it was built from, so a client change needs no reinstall.
+  A daily workflow refreshes the VisionOS values from NewPipeExtractor. This cannot fix protocol changes
+  (SABR, mandatory PO tokens); those need new code.
+- **Byte budgets** only apply to the fallback clients; VisionOS URLs are used
+  for the whole video, keeping player requests to a minimum.
+- **Audio language.** The original track plays by default; other languages are
+  under Info → Audio language.
+
+## Building on GitHub
+
+Run the *Build APK* workflow in your fork and download the `WearTube-apk`
+artifact. To keep the same signature between builds, store your keystore
+(store/key password `android`, alias `weartube`) base64-encoded in the
+`KEYSTORE_BASE64` repository secret.
 
 ## Notes
 

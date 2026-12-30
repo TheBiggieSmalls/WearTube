@@ -358,6 +358,18 @@ object PlayerController {
         p.playWhenReady = wasPlaying
     }
 
+    /** Change the audio language of the current video, keeping the position. */
+    fun applyAudioTrack(trackId: String) {
+        val current = _bundle.value ?: return
+        val height = _choice.value?.height ?: return
+        if (current.audioTrackId == trackId) return
+        val updated = StreamResolver.selectAudioTrack(current, trackId)
+        StreamUrls.forget(updated.videoId)   // drop URLs of the previous language
+        _bundle.value = updated
+        val sel = StreamResolver.choose(updated, height, height == 0)
+        applyChoice(sel, persist = false)
+    }
+
     /**
      * Advance to the next video. Works the same whether the app is on screen or
      * backgrounded — the listener that calls this lives on the service's player.

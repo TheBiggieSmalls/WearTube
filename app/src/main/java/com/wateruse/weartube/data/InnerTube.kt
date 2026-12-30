@@ -12,13 +12,9 @@ import java.util.Locale
 /**
  * Raw InnerTube (youtubei/v1) transport.
  *
- * Client selection rules (hard-won on WristTube + re-measured here 2026-08-18):
- *  - player: OLD PINNED client versions only. Current versions get SABR responses
- *    that withhold every stream URL (ANDROID 20.50+/21.x -> 0/25 URLs; 20.10.38 -> 25/25).
- *  - ANDROID 20.10.38 comes FIRST on this platform: googlevideo enforces per-video
- *    that the transport looks like the claimed client, so claiming IOS from Android's
- *    TLS stack gets 403s on enforced videos (measured: same URL+headers 206 via curl,
- *    403 in-app; dQw4w9WgXcQ grandfathered, n61ULEU7CO0 enforced).
+ * Client selection rules:
+ *  - player: the list comes from [ClientConfig] (VISIONOS first: plain URLs, no
+ *    PO token), with a visitor id.
  *  - The stream request User-Agent must match the client that issued the URLs.
  *  - search/browse/next: WEB client. The player request stays anonymous, always.
  */
@@ -26,49 +22,31 @@ object InnerTube {
 
     private val JSON = "application/json".toMediaType()
     private const val BASE = "https://www.youtube.com/youtubei/v1"
-
-    /**
-     * [gapis] clients (VISIONOS) mirror NewPipeExtractor's current player request:
-     * youtubei.googleapis.com host, `t`/`id` query params, a visitorData-bearing
-     * context, and a per-request `cpn` that must also be appended to every stream URL.
-     */
-    data class PlayerClient(
-        val name: String,
-        val version: String,
-        val headerId: String,
-        val ua: String,
-        val gapis: Boolean = false,
-    )
-
-    // NewPipeExtractor ClientsConstants (checked 2026-12-18, extractor 38c4af2).
-    private const val VISIONOS_VERSION = "1.04"
-    private const val VISIONOS_DEVICE_MODEL = "RealityDevice17,1"
-    private const val VISIONOS_OS_VERSION = "26.6.0.23O770"
-    private const val VISIONOS_UA_OS = "26_6_0"
     private const val GAPIS_BASE = "https://youtubei.googleapis.com/youtubei/v1"
-    private const val CPN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    private const val ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     private val rng = java.security.SecureRandom()
 
-    fun visionOsUserAgent(): String =
-        // Spacing is deliberate: NewPipe sends "<version>(<model>; ..." with no space.
-        "com.google.visionos.youtube/$VISIONOS_VERSION($VISIONOS_DEVICE_MODEL; U; CPU visionOS " +
-            "$VISIONOS_UA_OS like Mac OS X; ${gl()})"
-
     private fun randomId(n: Int): String =
-        buildString(n) { repeat(n) { append(CPN_ALPHABET[rng.nextInt(CPN_ALPHABET.length)]) } }
+        buildString(n) { repeat(n) { append(ID_CHARS[rng.nextInt(ID_CHARS.length)]) } }
 
-    /** Content playback nonce: 16 chars, unique per player request. */
+    /** Content playback nonce: one per player request. */
     fun newCpn(): String = randomId(16)
 
-    val playerClients = listOf(
-        // Same client NewPipe ships today. Unlike the pinned ANDROID/IOS clients it is
-        // not subject to the SABR URL withholding, and its URLs are not issued from a
-        // 20.x app version that googlevideo is progressively tightening.
-        PlayerClient("VISIONOS", VISIONOS_VERSION, "101", visionOsUserAgent(), gapis = true),
-        PlayerClient("ANDROID", "20.10.38", "3", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"),
-        PlayerClient("IOS", "20.10.4", "5", iosUserAgent("20.10.4")),
-        PlayerClient("IOS", "21.32.4", "5", iosUserAgent("21.32.4")),
-    )
+    /** `{gl}` in a configured User-Agent stands for the device country. */
+    fun userAgent(client: PlayerClient): String = client.ua.replace("{gl}", gl())
+
+    val playerClients: List<PlayerClient> get() = ClientConfig.clients
+
+    /**
+     * Anonymous visitor id. Without it VISIONOS answers LOGIN_REQUIRED, typically
+     * from the second video onwards. Fetched once and reused.
+     */
+    @Volatile
+    private var visitorData: String? = null
+
+    fun resetVisitor() {
+        visitorData = null
+    }
 
     private const val WEB_VERSION = "2.20250612.01.00"
     private const val WEB_UA =
@@ -76,9 +54,6 @@ object InnerTube {
 
     private fun hl(): String = Locale.getDefault().language.ifBlank { "en" }
     private fun gl(): String = Locale.getDefault().country.ifBlank { "US" }
-
-    fun iosUserAgent(version: String) =
-        "com.google.ios.youtube/$version (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
     private fun webContext(): JSONObject = JSONObject().put(
         "client", JSONObject()
@@ -90,49 +65,48 @@ object InnerTube {
             .put("platform", "DESKTOP")
     )
 
-    private fun visionOsContext(visitorData: String?): JSONObject {
-        val c = JSONObject()
-            .put("clientName", "VISIONOS")
-            .put("clientVersion", VISIONOS_VERSION)
-            .put("clientScreen", "WATCH")
-            .put("platform", "MOBILE")
-        if (visitorData != null) c.put("visitorData", visitorData)
-        c.put("deviceMake", "Apple")
-            .put("deviceModel", VISIONOS_DEVICE_MODEL)
-            .put("osName", "visionOS")
-            .put("osVersion", VISIONOS_OS_VERSION)
-            .put("hl", hl())
-            .put("gl", gl())
-            .put("utcOffsetMinutes", 0)
-        return JSONObject()
-            .put("client", c)
-            .put("request", JSONObject().put("internalExperimentFlags", JSONArray()).put("useSsl", true))
-            .put("user", JSONObject().put("lockedSafetyMode", false))
-    }
-
-    private fun playerContext(client: PlayerClient): JSONObject {
+    private fun playerContext(client: PlayerClient, visitor: String?): JSONObject {
         val c = JSONObject()
             .put("clientName", client.name)
             .put("clientVersion", client.version)
             .put("hl", hl())
             .put("gl", gl())
-            .put("userAgent", client.ua)
-        if (client.name == "IOS") {
-            c.put("deviceMake", "Apple")
-                .put("deviceModel", "iPhone16,2")
-                .put("osName", "iPhone")
-                .put("osVersion", "18.3.2.22D82")
-        } else {
-            c.put("osName", "Android")
-                .put("osVersion", "14")
-                .put("androidSdkVersion", 34)
+            .put("userAgent", userAgent(client))
+        client.context.forEach { (key, value) -> c.put(key, value) }
+        if (visitor != null) c.put("visitorData", visitor)
+        val context = JSONObject().put("client", c)
+        if (client.gapis) {
+            // NewPipe sends no userAgent inside this client's context
+            c.remove("userAgent")
+            context
+                .put("request", JSONObject().put("internalExperimentFlags", JSONArray()).put("useSsl", true))
+                .put("user", JSONObject().put("lockedSafetyMode", false))
         }
-        return JSONObject().put("client", c)
+        return context
     }
 
-    private fun post(endpoint: String, body: JSONObject, web: Boolean, client: PlayerClient? = null): JSONObject {
+    private fun visitorFor(client: PlayerClient): String? {
+        visitorData?.let { return it }
+        return try {
+            post("visitor_id", JSONObject().put("context", playerContext(client, null)), web = false, client = client)
+                .optJSONObject("responseContext")?.optString("visitorData")?.ifEmpty { null }
+                ?.also { visitorData = it }
+        } catch (e: Exception) {
+            android.util.Log.w("WTStream", "visitor id failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun post(
+        endpoint: String,
+        body: JSONObject,
+        web: Boolean,
+        client: PlayerClient? = null,
+        visitor: String? = null,
+        query: String = "",
+    ): JSONObject {
         val builder = Request.Builder()
-            .url("$BASE/$endpoint?prettyPrint=false")
+            .url("${if (client?.gapis == true) GAPIS_BASE else BASE}/$endpoint?prettyPrint=false$query")
             .post(body.toString().toRequestBody(JSON))
             .header("Content-Type", "application/json")
         if (web) {
@@ -145,9 +119,15 @@ object InnerTube {
             // valid for youtubei endpoints; the account is used via GoogleApi (Data API)
             // and every InnerTube request stays anonymous.
         } else {
-            builder.header("User-Agent", client!!.ua)
-                .header("X-YouTube-Client-Name", client.headerId)
-                .header("X-YouTube-Client-Version", client.version)
+            builder.header("User-Agent", userAgent(client!!))
+            if (client.gapis) {
+                builder.header("X-Goog-Api-Format-Version", "2")
+            } else {
+                builder.header("X-YouTube-Client-Name", client.headerId)
+                    .header("X-YouTube-Client-Version", client.version)
+                if (client.needsVisitorData) builder.header("Origin", "https://www.youtube.com")
+                if (visitor != null) builder.header("X-Goog-Visitor-Id", visitor)
+            }
         }
         Net.client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("$endpoint HTTP ${resp.code}")
@@ -157,66 +137,16 @@ object InnerTube {
 
     // ---- endpoints ----
 
-    @Volatile private var visitorData: String? = null
-    @Volatile private var visitorDataAt = 0L
-    private const val VISITOR_TTL_MS = 30 * 60 * 1000L
-
-    private fun gapisHeaders(b: Request.Builder, client: PlayerClient): Request.Builder =
-        b.header("Content-Type", "application/json")
-            .header("User-Agent", client.ua)
-            .header("X-Goog-Api-Format-Version", "2")
-
-    /** visitorData is required for valid VISIONOS player responses (NewPipe fetches it per request; we cache it). */
-    private fun visitorDataFor(client: PlayerClient, force: Boolean = false): String? {
-        val now = System.currentTimeMillis()
-        visitorData?.let { if (!force && now - visitorDataAt < VISITOR_TTL_MS) return it }
-        return try {
-            val body = JSONObject().put("context", visionOsContext(null))
-            val req = gapisHeaders(Request.Builder(), client)
-                .url("$GAPIS_BASE/visitor_id?prettyPrint=false")
-                .post(body.toString().toRequestBody(JSON))
-                .build()
-            Net.client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val vd = JSONObject(resp.body!!.string())
-                    .optJSONObject("responseContext")?.optString("visitorData").orEmpty()
-                if (vd.isEmpty()) null else vd.also { visitorData = it; visitorDataAt = now }
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("WTStream", "visitor_id failed: ${e.message}")
-            null
-        }
-    }
-
-    /** [cpn] is required for [PlayerClient.gapis] clients and ignored otherwise. */
     fun player(videoId: String, client: PlayerClient, cpn: String? = null): JSONObject {
-        if (client.gapis) {
-            val vd = visitorDataFor(client) ?: throw IOException("visitorData unavailable")
-            val body = JSONObject()
-                .put("context", visionOsContext(vd))
-                .put("videoId", videoId)
-                .put("cpn", cpn ?: newCpn())
-                .put("contentCheckOk", true)
-                .put("racyCheckOk", true)
-            val req = gapisHeaders(Request.Builder(), client)
-                .url("$GAPIS_BASE/player?prettyPrint=false&t=${randomId(12)}&id=$videoId")
-                .post(body.toString().toRequestBody(JSON))
-                .build()
-            Net.client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    // A stale visitorData is the usual cause of a 4xx here; drop it.
-                    if (resp.code in 400..403) visitorData = null
-                    throw IOException("player HTTP ${resp.code}")
-                }
-                return JSONObject(resp.body!!.string())
-            }
-        }
+        val visitor = if (client.needsVisitorData) visitorFor(client) else null
         val body = JSONObject()
-            .put("context", playerContext(client))
+            .put("context", playerContext(client, visitor))
             .put("videoId", videoId)
             .put("contentCheckOk", true)
             .put("racyCheckOk", true)
-        return post("player", body, web = false, client = client)
+        if (cpn != null) body.put("cpn", cpn)
+        val query = if (client.gapis) "&t=${randomId(12)}&id=$videoId" else ""
+        return post("player", body, web = false, client = client, visitor = visitor, query = query)
     }
 
     fun search(query: String, params: String? = null): JSONObject {

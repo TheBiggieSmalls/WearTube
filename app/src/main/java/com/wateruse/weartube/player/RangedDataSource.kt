@@ -50,7 +50,7 @@ class RangedDataSource : BaseDataSource(/* isNetwork = */ true) {
          * current URLs (googlevideo cross-checks). Set per resolved bundle.
          */
         @Volatile
-        var streamUserAgent: String = InnerTube.playerClients.first().ua
+        var streamUserAgent: String = InnerTube.userAgent(InnerTube.playerClients.first())
     }
 
     private var spec: DataSpec? = null

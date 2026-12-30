@@ -1,25 +1,25 @@
 package com.wateruse.weartube.player
 
+import com.wateruse.weartube.data.AudioTrack
 import com.wateruse.weartube.data.InnerTube
 import com.wateruse.weartube.data.PlaybackBlockedException
+import com.wateruse.weartube.data.PlayerClient
 import com.wateruse.weartube.data.StreamBundle
 import com.wateruse.weartube.data.StreamChoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 /**
  * Turns a videoId into playable stream URLs.
  *
- * Rules carried over from WristTube (all measured, don't relitigate):
- *  - VISIONOS (NewPipe's current client) first; falls back to the pinned ANDROID 20.10.38,
- *    then IOS 20.10.4 — newest ANDROID/IOS versions withhold URLs (SABR).
+ * Rules:
+ *  - Clients are tried in [com.wateruse.weartube.data.ClientConfig] order.
  *  - H.264 (avc1) video + AAC (mp4a) audio only.
  *  - Muxed itag 18 (360p) is the cheapest reliable rendition; prefer it for Auto.
- *  - Audio language: device language -> audioIsDefault -> lowest bitrate. Formats
- *    without audioTrack fall through to lowest bitrate.
+ *  - Audio language: the viewer's pick for this video -> the ORIGINAL track ->
+ *    audioIsDefault. Never the device language: that selected AI dubs.
  *  - The player request stays anonymous. Never attach cookies or auth.
  */
 object StreamResolver {
@@ -34,6 +34,11 @@ object StreamResolver {
      */
     private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<StreamBundle>>()
     private val inFlightLock = Any()
+    /** Picked audio track per video; survives URL rotation, not an app restart. */
+    private val pickedTrack = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private val N_PARAM = Regex("[?&]n=")
+
     private const val FRESH_MS = 4 * 60 * 60 * 1000L // stream URLs last ~6h; refresh well before
 
     /**
@@ -59,6 +64,24 @@ object StreamResolver {
         }
         if (!mine) return@withContext (synchronized(inFlightLock) { inFlight[videoId] }!!).await()
         try {
+            var result = tryClients(videoId, startClient)
+            // Everything refused: maybe the client list is out of date.
+            if (result.first == null && com.wateruse.weartube.data.ClientConfig.refresh()) {
+                result = tryClients(videoId, 0)
+            }
+            val bundle = result.first ?: throw PlaybackBlockedException(result.second)
+            synchronized(cache) { cache[videoId] = bundle }
+            job.complete(bundle)
+            return@withContext bundle
+        } catch (e: Exception) {
+            job.completeExceptionally(e)
+            throw e
+        } finally {
+            synchronized(inFlightLock) { inFlight.remove(videoId) }
+        }
+    }
+
+    private fun tryClients(videoId: String, startClient: Int): Pair<StreamBundle?, String> {
         var lastReason = "No playable stream"
         val clients = InnerTube.playerClients
         for (offset in clients.indices) {
@@ -66,10 +89,15 @@ object StreamResolver {
             val client = clients[index]
             try {
                 val cpn = if (client.gapis) InnerTube.newCpn() else null
-                val resp = InnerTube.player(videoId, client, cpn)
-                val status = resp.optJSONObject("playabilityStatus")
-                val ok = status?.optString("status") == "OK"
-                if (!ok) {
+                var resp = InnerTube.player(videoId, client, cpn)
+                var status = resp.optJSONObject("playabilityStatus")
+                if (client.needsVisitorData && status?.optString("status") == "LOGIN_REQUIRED") {
+                    // stale or missing visitor id: get a new one, retry once
+                    InnerTube.resetVisitor()
+                    resp = InnerTube.player(videoId, client, cpn)
+                    status = resp.optJSONObject("playabilityStatus")
+                }
+                if (status?.optString("status") != "OK") {
                     android.util.Log.w(
                         "WTStream",
                         "client ${client.name}/${client.version} refused $videoId: " +
@@ -79,38 +107,55 @@ object StreamResolver {
                         ?: status?.optString("status") ?: "Not playable"
                     continue
                 }
-                val bundle = buildBundle(videoId, resp, index, client.ua, cpn) ?: continue
+                if (cpn != null) appendCpn(resp, cpn)
+                val bundle = buildBundle(videoId, resp, index, client) ?: continue
                 android.util.Log.i("WTStream", "resolved $videoId via ${client.name}/${client.version} (idx $index)")
-                synchronized(cache) { cache[videoId] = bundle }
-                job.complete(bundle)
-                return@withContext bundle
+                return bundle to ""
             } catch (e: PlaybackBlockedException) {
                 throw e
             } catch (e: Exception) {
                 lastReason = e.message ?: "Request failed"
             }
         }
-        val err = PlaybackBlockedException(lastReason)
-        job.completeExceptionally(err)
-        throw err
-        } finally {
-            synchronized(inFlightLock) { inFlight.remove(videoId) }
+        return null to lastReason
+    }
+
+    /** NewPipe appends the request's cpn to every stream URL it received. */
+    private fun appendCpn(resp: JSONObject, cpn: String) {
+        val streaming = resp.optJSONObject("streamingData") ?: return
+        for (key in listOf("formats", "adaptiveFormats")) {
+            val list = streaming.optJSONArray(key) ?: continue
+            for (i in 0 until list.length()) {
+                val f = list.optJSONObject(i) ?: continue
+                val url = f.optString("url")
+                if (url.isNotEmpty()) f.put("url", "$url&cpn=$cpn")
+            }
         }
+    }
+
+    /** Switch the audio language; the returned bundle's choices use that track. */
+    fun selectAudioTrack(bundle: StreamBundle, trackId: String): StreamBundle {
+        val track = bundle.audioTracks.firstOrNull { it.id == trackId } ?: return bundle
+        pickedTrack[bundle.videoId] = trackId
+        // start from the newest URLs we hold for this video
+        val latest = synchronized(cache) { cache[bundle.videoId] } ?: bundle
+        val url = latest.audioTracks.firstOrNull { it.id == trackId }?.url ?: track.url
+        val updated = latest.copy(
+            audioTrackId = trackId,
+            choices = latest.choices
+                // the muxed stream has one fixed language
+                .filter { it.muxedUrl == null }
+                .map { it.copy(audioUrl = url) },
+        )
+        synchronized(cache) { cache[bundle.videoId] = updated }
+        return updated
     }
 
     fun invalidate(videoId: String) {
         synchronized(cache) { cache.remove(videoId) }
     }
 
-    /** NewPipe appends the request's cpn to every stream URL of the client that issued it. */
-    private fun JSONObject.streamUrl(cpn: String?): String {
-        val u = optString("url")
-        return if (u.isEmpty() || cpn == null) u else "$u&cpn=$cpn"
-    }
-
-    private fun buildBundle(
-        videoId: String, resp: JSONObject, clientIndex: Int, streamUa: String, cpn: String? = null,
-    ): StreamBundle? {
+    private fun buildBundle(videoId: String, resp: JSONObject, clientIndex: Int, client: PlayerClient): StreamBundle? {
         val streaming = resp.optJSONObject("streamingData") ?: return null
         val details = resp.optJSONObject("videoDetails")
         val title = details?.optString("title").orEmpty()
@@ -124,7 +169,7 @@ object StreamResolver {
         streaming.optJSONArray("formats")?.let { formats ->
             for (i in 0 until formats.length()) {
                 val f = formats.optJSONObject(i) ?: continue
-                val url = f.streamUrl(cpn)
+                val url = f.optString("url")
                 if (url.isEmpty()) continue
                 val mime = f.optString("mimeType")
                 if (f.optInt("itag") == 18 || (mime.contains("avc1") && mime.contains("mp4a"))) {
@@ -135,8 +180,15 @@ object StreamResolver {
         }
 
         val adaptive = streaming.optJSONArray("adaptiveFormats")
-        val audioUrl = pickAudio(adaptive, cpn)
-        val videoByHeight = pickVideos(adaptive, cpn)
+        val tracks = audioTracks(adaptive)
+        val track = tracks.firstOrNull { it.id == pickedTrack[videoId] }
+            ?: tracks.firstOrNull { it.isOriginal }
+            ?: tracks.firstOrNull { it.isDefault }
+            ?: tracks.firstOrNull()
+        val audioUrl = track?.url ?: pickUntaggedAudio(adaptive)
+        val videoByHeight = pickVideos(adaptive)
+        // With several languages the muxed stream may be the wrong one: don't offer it.
+        if (tracks.size > 1 && videoByHeight.isNotEmpty()) muxedUrl = null
 
         if (muxedUrl != null) {
             choices.add(StreamChoice(label = "360p", height = 360, muxedUrl = muxedUrl, videoUrl = null, audioUrl = null))
@@ -152,18 +204,24 @@ object StreamResolver {
         }
         if (choices.isEmpty()) return null
         choices.sortByDescending { it.height }
-        return StreamBundle(videoId, title, channel, durationSec, choices, clientIndex, streamUa)
+        return StreamBundle(
+            videoId, title, channel, durationSec, choices, clientIndex, InnerTube.userAgent(client),
+            audioTracks = tracks, audioTrackId = track?.id, // an `n` parameter we cannot decipher means the URL is throttled after all
+            budgeted = client.budgeted || choices.any { c ->
+                listOfNotNull(c.videoUrl, c.audioUrl).any { N_PARAM.containsMatchIn(it) }
+            },
+        )
     }
 
     /** height -> url for H.264 video-only streams, best (highest bitrate) per height, capped at 480. */
-    private fun pickVideos(adaptive: JSONArray?, cpn: String?): Map<Int, String> {
+    private fun pickVideos(adaptive: JSONArray?): Map<Int, String> {
         adaptive ?: return emptyMap()
         val best = HashMap<Int, Pair<Long, String>>()
         for (i in 0 until adaptive.length()) {
             val f = adaptive.optJSONObject(i) ?: continue
             val mime = f.optString("mimeType")
             if (!mime.startsWith("video/mp4") || !mime.contains("avc1")) continue
-            val url = f.streamUrl(cpn)
+            val url = f.optString("url")
             if (url.isEmpty()) continue
             val height = f.optInt("height")
             if (height !in listOf(144, 240, 360, 480)) continue
@@ -174,40 +232,49 @@ object StreamResolver {
         return best.mapValues { it.value.second }
     }
 
-    /** Device language -> audioIsDefault -> lowest bitrate (untagged formats compete on bitrate). */
-    private fun pickAudio(adaptive: JSONArray?, cpn: String?): String? {
-        adaptive ?: return null
-        data class A(val url: String, val bitrate: Long, val langMatch: Boolean, val isDefault: Boolean, val tagged: Boolean)
-        val lang = Locale.getDefault().language
-        val all = ArrayList<A>()
-        for (i in 0 until adaptive.length()) {
-            val f = adaptive.optJSONObject(i) ?: continue
-            val mime = f.optString("mimeType")
-            if (!mime.startsWith("audio/mp4") || !mime.contains("mp4a")) continue
-            val url = f.streamUrl(cpn)
-            if (url.isEmpty()) continue
-            // itags 599/600 are the "ultralow" AAC/Opus DRC renditions. They are the
-            // lowest-bitrate mp4a entries, so a naive cheapest-wins pick lands on them,
-            // and their googlevideo URLs 403 every chunk on this client (measured on
-            // the watch 2026-08-18: itag 599 -> 16 consecutive 403s, playback dead).
+    /** AAC formats only, without the "ultralow" 599 that 403s on every chunk. */
+    private fun aacFormats(adaptive: JSONArray?): List<JSONObject> {
+        adaptive ?: return emptyList()
+        return (0 until adaptive.length()).mapNotNull { adaptive.optJSONObject(it) }.filter { f ->
             val itag = f.optInt("itag")
-            if (itag == 599 || itag == 600) continue
-            val track = f.optJSONObject("audioTrack")
-            all.add(
-                A(
-                    url = url,
-                    bitrate = f.optLong("bitrate"),
-                    langMatch = track?.optString("id")?.startsWith(lang) == true,
-                    isDefault = track?.optBoolean("audioIsDefault") == true,
-                    tagged = track != null,
-                )
-            )
+            f.optString("mimeType").startsWith("audio/mp4") && f.optString("mimeType").contains("mp4a") &&
+                f.optString("url").isNotEmpty() && itag != 599 && itag != 600
         }
-        if (all.isEmpty()) return null
-        all.firstOrNull { it.langMatch }?.let { return it.url }
-        all.firstOrNull { it.isDefault }?.let { return it.url }
-        return all.minByOrNull { it.bitrate }?.url
     }
+
+    /**
+     * One entry per language. Per language: the normal mix rather than the
+     * volume-compressed (DRC) copy, then the lowest bitrate.
+     */
+    private fun audioTracks(adaptive: JSONArray?): List<AudioTrack> =
+        aacFormats(adaptive)
+            .filter { it.optJSONObject("audioTrack")?.optString("id").orEmpty().isNotEmpty() }
+            .groupBy { it.getJSONObject("audioTrack").getString("id") }
+            .map { (id, formats) ->
+                val f = formats.minWith(compareBy<JSONObject> { it.optBoolean("isDrc") }.thenBy { it.optLong("bitrate") })
+                val info = f.getJSONObject("audioTrack")
+                AudioTrack(
+                    id = id,
+                    name = info.optString("displayName").ifEmpty { id },
+                    isOriginal = isOriginal(f),
+                    isDefault = info.optBoolean("audioIsDefault"),
+                    url = f.getString("url"),
+                )
+            }
+            .sortedWith(compareByDescending<AudioTrack> { it.isOriginal }.thenBy { it.name })
+
+    /** The stream URL carries xtags=acont%3Doriginal%3Alang%3Den for the original. */
+    private fun isOriginal(f: JSONObject): Boolean {
+        val url = f.optString("url")
+        if (url.contains("acont%3Doriginal", ignoreCase = true) || url.contains("acont=original")) return true
+        return f.optJSONObject("audioTrack")?.optString("displayName").orEmpty()
+            .contains("original", ignoreCase = true)
+    }
+
+    private fun pickUntaggedAudio(adaptive: JSONArray?): String? =
+        aacFormats(adaptive)
+            .minWithOrNull(compareBy<JSONObject> { it.optBoolean("isDrc") }.thenBy { it.optLong("bitrate") })
+            ?.optString("url")
 
     /** Choose the rendition for the current settings. */
     fun choose(bundle: StreamBundle, preferredHeight: Int, audioOnly: Boolean): StreamChoice {
