@@ -54,6 +54,14 @@ object ClientConfig {
             gapis = true,
         ),
         // Fallbacks, e.g. for "made for kids" videos, which VISIONOS refuses.
+        // IOS_PRODUCER first: upstream WearTube measured (2026-12-22) that its URLs
+        // serve whole files, where ANDROID and IOS are cut off after about 1MB.
+        PlayerClient(
+            "IOS_PRODUCER", "0.147.945", "92",
+            "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.3.2.22D82"),
+            budgeted = false,
+        ),
         PlayerClient(
             "ANDROID", "20.10.38", "3",
             "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",

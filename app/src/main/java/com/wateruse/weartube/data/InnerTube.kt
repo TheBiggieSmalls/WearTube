@@ -130,6 +130,10 @@ object InnerTube {
             }
         }
         Net.client.newCall(builder.build()).execute().use { resp ->
+            // asking again with another client would only make a rate limit worse
+            if (resp.code == 429) {
+                throw PlaybackBlockedException("YouTube is rate-limiting this network. Try again later.")
+            }
             if (!resp.isSuccessful) throw IOException("$endpoint HTTP ${resp.code}")
             return JSONObject(resp.body!!.string())
         }
