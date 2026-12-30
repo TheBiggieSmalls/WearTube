@@ -22,8 +22,25 @@ Wear OS display.
 - **Mini player** — persistent play/pause pill on every screen
 - **Comments**, autoplay-next, Watch Later, history and resume positions
 
+## New Features
+
+- Seperate **"For You"** video list by **holding the search button**.
+- Ability to close a video, by holding it and pressing close.
+- Being able to play video's with non standard aspect ratio's.
+- In video settings menu to change the screen brightness, language, speed (which was a seperate button + Ability to remove the speed setting all together if you don't use it). 
+- Chronologically listed subscription videos.
+- Fixed Private playlists
+
 ## Install
 
+Many ways for installing. 
+
+K-share
+Wearload
+Geminiman WearOs Manager
+etc...
+
+Or trough adb on PC: 
 Wear OS doesn't have a sideload UI, so install over adb:
 
 ```bash
