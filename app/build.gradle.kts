@@ -17,16 +17,7 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = 1
-        versionName = "0.2.0"
-
-        // Where the app looks for a newer client list; empty = built-in list only.
-        // The GitHub workflow points this at your own repository.
-        val configUrl = providers.gradleProperty("clientConfigUrl").getOrElse("")
-        buildConfigField("String", "CLIENT_CONFIG_URL", "\"$configUrl\"")
-    }
-
-    buildFeatures {
-        buildConfig = true
+        versionName = "0.1.0"
     }
 
     signingConfigs {

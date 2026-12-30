@@ -40,7 +40,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,17 +125,11 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
     val focusRequester = remember { FocusRequester() }
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
-    // Saved with the back-stack entry: coming back from Details after autoplay
-    // moved on must not restart the video this screen was opened with.
-    var started by rememberSaveable(videoId) { mutableStateOf(false) }
-
     LaunchedEffect(videoId) {
         PlayerController.ensureService(context)
-        val playing = PlayerController.nowPlaying.value?.id
-        if (playing == null || (!started && playing != videoId)) {
+        if (PlayerController.nowPlaying.value?.id != videoId) {
             PlayerController.play(NavCache.video(videoId), NavCache.takeQueue())
         }
-        started = true
         focusRequester.requestFocus()
     }
 
@@ -461,12 +454,7 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                             PlayerController.player?.setPlaybackSpeed(next)
                         }
                         Button(
-                            onClick = {
-                                // the video actually playing, which autoplay may have changed
-                                val playing = nowPlaying
-                                if (playing != null) NavCache.put(playing)
-                                onOpenDetails(playing?.id ?: videoId)
-                            },
+                            onClick = { onOpenDetails(videoId) },
                             colors = ButtonDefaults.secondaryButtonColors(),
                             modifier = Modifier.size(32.dp),
                         ) { Icon(Icons.Filled.Info, contentDescription = "Details", modifier = Modifier.size(16.dp)) }

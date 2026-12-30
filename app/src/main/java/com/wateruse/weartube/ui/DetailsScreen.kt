@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Comment
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.runtime.Composable
@@ -60,10 +59,6 @@ fun DetailsScreen(
         ?: fetchedMeta?.first.orEmpty()
     val channelName = bundle?.channel?.ifEmpty { null } ?: cached.channel.ifEmpty { null }
         ?: fetchedMeta?.second.orEmpty()
-
-    // only for the video that is actually loaded in the player
-    val audioBundle = bundle?.takeIf { it.videoId == videoId && it.audioTracks.size > 1 }
-    var showAudio by remember(videoId) { mutableStateOf(false) }
 
     var inWatchLater by remember { mutableStateOf(false) }
     var related by remember { mutableStateOf<List<Video>>(emptyList()) }
@@ -129,39 +124,6 @@ fun DetailsScreen(
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-            if (audioBundle != null) {
-                val current = audioBundle.audioTracks.firstOrNull { it.id == audioBundle.audioTrackId }
-                item {
-                    Chip(
-                        onClick = { showAudio = !showAudio },
-                        label = { Text("Audio language") },
-                        secondaryLabel = { Text(current?.name.orEmpty(), maxLines = 1) },
-                        icon = { Icon(Icons.Filled.Language, contentDescription = null) },
-                        colors = ChipDefaults.secondaryChipColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (showAudio) {
-                    items(audioBundle.audioTracks, key = { "audio-" + it.id }) { track ->
-                        val selected = track.id == audioBundle.audioTrackId
-                        val original = track.isOriginal && !track.name.contains("original", ignoreCase = true)
-                        Chip(
-                            onClick = {
-                                showAudio = false
-                                PlayerController.applyAudioTrack(track.id)
-                            },
-                            label = {
-                                Text(
-                                    track.name + (if (original) " (original)" else "") + (if (selected) "  ✓" else ""),
-                                    maxLines = 2,
-                                )
-                            },
-                            colors = if (selected) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
             }
             item {
                 Chip(

@@ -64,8 +64,6 @@ object StreamUrls {
     )
 
     private val states = HashMap<String, State>()
-    /** videoId -> whether the client that issued its URLs has a byte budget. */
-    private val budgetedVideos = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     private val lock = Any()
     /** Player-API pacing is per video: the tracks share one upstream budget of goodwill. */
     private val lastCallAt = HashMap<String, Long>()
@@ -107,8 +105,7 @@ object StreamUrls {
         clearRateLimit()
     }
 
-    private fun isUnthrottled(videoId: String, kind: Kind) =
-        kind == Kind.PROGRESSIVE || budgetedVideos[videoId] == false
+    private fun isUnthrottled(kind: Kind) = kind == Kind.PROGRESSIVE
 
     /** Bytes served by the URL currently in hand (0 right after a rotation). */
     fun bytesServedOnCurrentUrl(videoId: String, kind: Kind, height: Int): Long {
@@ -150,7 +147,7 @@ object StreamUrls {
         val st = state(videoId, kind, height)
         synchronized(st) {
             if (st.url == null) st.url = fetchFresh(videoId, kind, height)
-            if (isUnthrottled(videoId, kind)) return st.url
+            if (isUnthrottled(kind)) return st.url
 
             if (st.budgetUsed + count > st.budget) {
                 val spare = st.spare
@@ -175,11 +172,10 @@ object StreamUrls {
 
     /** Record a successful read; eases the budget up while reads keep landing. */
     fun onRead(videoId: String, kind: Kind, height: Int, bytes: Long) {
+        if (isUnthrottled(kind)) return
         val st = state(videoId, kind, height)
         synchronized(st) {
-            // counted for every URL: "refused before serving a byte" depends on it
             st.budgetUsed += bytes
-            if (isUnthrottled(videoId, kind)) return
             // Double rather than inch upward: each rotation costs a player API
             // request, so a budget that climbs slowly makes API traffic dwarf media.
             if (st.budgetUsed >= st.budget / 2 && st.budget < BUDGET_CEILING) {
@@ -262,9 +258,7 @@ object StreamUrls {
                 }
             }
         }
-        // The first URL of a track comes from the response play() already fetched.
-        // Only a replacement needs a new (paced) player request.
-        if (replacing != null) paceCall(videoId, if (prefetch) PREFETCH_MIN_GAP_MS else ROTATE_MIN_GAP_MS)
+        paceCall(videoId, if (prefetch) PREFETCH_MIN_GAP_MS else ROTATE_MIN_GAP_MS)
         // Re-check: while we waited on the pace gate, a sibling may have resolved.
         synchronized(callLock) {
             recentBundle[videoId]?.let { (at, b) ->
@@ -274,9 +268,8 @@ object StreamUrls {
             }
         }
         return try {
-            val bundle = runBlocking { StreamResolver.resolve(videoId, forceFresh = replacing != null) }
+            val bundle = runBlocking { StreamResolver.resolve(videoId, forceFresh = true) }
             synchronized(callLock) { recentBundle[videoId] = System.currentTimeMillis() to bundle }
-            budgetedVideos[videoId] = bundle.budgeted
             RangedDataSource.streamUserAgent = bundle.streamUa.ifEmpty { RangedDataSource.streamUserAgent }
             val url = urlFrom(bundle, kind, height)
             Log.i("WTStream", "rotated $kind ${height}p for $videoId -> ${if (url != null) "ok" else "MISS"}")
