@@ -58,7 +58,7 @@ Media3/ExoPlayer. Two details do most of the heavy lifting:
 - **Byte budgets** only apply to the fallback clients; VisionOS URLs are used
   for the whole video, keeping player requests to a minimum.
 - **Audio language.** The original track plays by default; other languages are
-  under Info → Audio language.
+  in the player menu (top button).
 
 ## Building on GitHub
 

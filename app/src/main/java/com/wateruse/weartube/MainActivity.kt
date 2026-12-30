@@ -134,9 +134,7 @@ private fun WearTubeNav(
                 onOpenVideo = ::openVideo,
                 onOpenSearch = { nav.navigate("search") },
                 onOpenLibrary = { nav.navigate("library") },
-                onOpenNowPlaying = {
-                    com.wateruse.weartube.player.PlayerController.nowPlaying.value?.let { openVideo(it.id) }
-                },
+                onOpenForYou = { nav.navigate("library/foryou") },
             )
         }
         composable("search") {

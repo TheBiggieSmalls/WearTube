@@ -83,6 +83,7 @@ object StreamResolver {
 
     private fun tryClients(videoId: String, startClient: Int): Pair<StreamBundle?, String> {
         var lastReason = "No playable stream"
+        var soundOnly: StreamBundle? = null
         val clients = InnerTube.playerClients
         for (offset in clients.indices) {
             val index = (startClient + offset) % clients.size
@@ -109,6 +110,11 @@ object StreamResolver {
                 }
                 if (cpn != null) appendCpn(resp, cpn)
                 val bundle = buildBundle(videoId, resp, index, client) ?: continue
+                if (bundle.choices.none { it.height > 0 }) {
+                    android.util.Log.w("WTStream", "${client.name} has no usable video for $videoId")
+                    if (soundOnly == null) soundOnly = bundle
+                    continue
+                }
                 android.util.Log.i("WTStream", "resolved $videoId via ${client.name}/${client.version} (idx $index)")
                 return bundle to ""
             } catch (e: PlaybackBlockedException) {
@@ -117,7 +123,7 @@ object StreamResolver {
                 lastReason = e.message ?: "Request failed"
             }
         }
-        return null to lastReason
+        return soundOnly to lastReason
     }
 
     /** NewPipe appends the request's cpn to every stream URL it received. */
@@ -213,23 +219,30 @@ object StreamResolver {
         )
     }
 
-    /** height -> url for H.264 video-only streams, best (highest bitrate) per height, capped at 480. */
+    /**
+     * The "p" class of a format (144, 240, ...). Not the pixel height: a wide 360p
+     * video is 640x268 and a vertical one 360x640. YouTube's qualityLabel
+     * ("360p", "360p60") already accounts for that.
+     */
+    private fun qualityOf(f: JSONObject): Int =
+        f.optString("qualityLabel").substringBefore('p').toIntOrNull()
+            ?: listOf(f.optInt("width"), f.optInt("height")).filter { it > 0 }.minOrNull()
+            ?: 0
+
+    /** quality -> url for H.264 video-only streams, best bitrate per quality, up to 480p. */
     private fun pickVideos(adaptive: JSONArray?): Map<Int, String> {
         adaptive ?: return emptyMap()
-        val best = HashMap<Int, Pair<Long, String>>()
-        for (i in 0 until adaptive.length()) {
-            val f = adaptive.optJSONObject(i) ?: continue
+        val avc = (0 until adaptive.length()).mapNotNull { adaptive.optJSONObject(it) }.filter { f ->
             val mime = f.optString("mimeType")
-            if (!mime.startsWith("video/mp4") || !mime.contains("avc1")) continue
-            val url = f.optString("url")
-            if (url.isEmpty()) continue
-            val height = f.optInt("height")
-            if (height !in listOf(144, 240, 360, 480)) continue
-            val bitrate = f.optLong("bitrate")
-            val cur = best[height]
-            if (cur == null || bitrate > cur.first) best[height] = bitrate to url
+            mime.startsWith("video/mp4") && mime.contains("avc1") &&
+                f.optString("url").isNotEmpty() && qualityOf(f) > 0
         }
-        return best.mapValues { it.value.second }
+        // Unusual video without any of the normal sizes: the smallest one still beats no picture.
+        val usable = avc.filter { qualityOf(it) in listOf(144, 240, 360, 480) }.ifEmpty {
+            listOfNotNull(avc.filter { qualityOf(it) <= 1080 }.minByOrNull { qualityOf(it) })
+        }
+        return usable.groupBy { qualityOf(it) }
+            .mapValues { (_, list) -> list.maxByOrNull { it.optLong("bitrate") }!!.getString("url") }
     }
 
     /** AAC formats only, without the "ultralow" 599 that 403s on every chunk. */

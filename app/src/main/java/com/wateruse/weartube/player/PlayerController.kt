@@ -191,6 +191,8 @@ object PlayerController {
             withContext(Dispatchers.IO) { Store.addHistory(video) }
             try {
                 val bundle = StreamResolver.resolve(video.id)
+                // closed (or replaced) while we were loading
+                if (_nowPlaying.value?.id != video.id) return@launch
                 _bundle.value = bundle
                 val sel = StreamResolver.choose(bundle, Settings.preferredHeight, Settings.audioOnly)
                 val resumeAt = resumePositionMs(video, bundle)
@@ -303,8 +305,7 @@ object PlayerController {
         val lower = b.choices
             .filter { it.height in 1 until current.height }
             .maxByOrNull { it.height }
-            ?: b.choices.firstOrNull { it.height == 0 }
-            ?: return false
+            ?: return false   // never drop to audio-only on its own
         // already at the bottom rung: nothing to gain by re-preparing it
         if (lower.height == current.height) return false
         downshifts++
@@ -423,6 +424,7 @@ object PlayerController {
         _bundle.value = null
         _choice.value = null
         _error.value = null
+        _isLoading.value = false
         queue.clear()
     }
 

@@ -8,6 +8,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -50,6 +55,7 @@ import kotlinx.coroutines.delay
  * Sits at the bottom of the round display, inside the safe area, so it never
  * collides with the TimeText clock at the top.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BoxScope.MiniPlayer(onOpen: (String) -> Unit) {
     val nowPlaying by PlayerController.nowPlaying.collectAsState()
@@ -67,6 +73,16 @@ fun BoxScope.MiniPlayer(onOpen: (String) -> Unit) {
     }
 
     val m = rememberMiniPlayerMetrics()
+    val haptics = LocalHapticFeedback.current
+
+    // Held: the pill turns into a close button for a few seconds.
+    var closing by remember(video?.id) { mutableStateOf(false) }
+    LaunchedEffect(closing) {
+        if (closing) {
+            delay(4000)
+            closing = false
+        }
+    }
 
     AnimatedVisibility(
         visible = video != null,
@@ -75,6 +91,27 @@ fun BoxScope.MiniPlayer(onOpen: (String) -> Unit) {
         modifier = Modifier.align(Alignment.BottomCenter),
     ) {
         val v = video ?: return@AnimatedVisibility
+        if (closing) {
+            Row(
+                modifier = Modifier
+                    .padding(bottom = m.bottomMargin)
+                    .width(m.pillWidth)
+                    .height(m.pillHeight)
+                    .clip(RoundedCornerShape(m.pillHeight / 2))
+                    .background(Color(0xFFC4302B))
+                    .clickable {
+                        closing = false
+                        PlayerController.stop()
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White,
+                    modifier = Modifier.size(m.buttonSize * 0.6f))
+                Text("Close video", style = MaterialTheme.typography.caption2, color = Color.White)
+            }
+            return@AnimatedVisibility
+        }
         Row(
             modifier = Modifier
                 .padding(bottom = m.bottomMargin)
@@ -82,7 +119,14 @@ fun BoxScope.MiniPlayer(onOpen: (String) -> Unit) {
                 .height(m.pillHeight)
                 .clip(RoundedCornerShape(m.pillHeight / 2))
                 .background(Color(0xF21A1A1A))
-                .clickable { onOpen(v.id) }
+                .combinedClickable(
+                    onLongClickLabel = "Close video",
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        closing = true
+                    },
+                    onClick = { onOpen(v.id) },
+                )
                 .padding(start = m.pillHeight * 0.28f, end = m.pillHeight * 0.09f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -1,8 +1,16 @@
 package com.wateruse.weartube.player
 
+import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.runtime.DisposableEffect
+import androidx.wear.compose.material.InlineSlider
+import com.wateruse.weartube.data.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,7 +39,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -89,6 +96,16 @@ private fun formatSpeed(speed: Float): String {
     return "$s×"
 }
 
+private val speeds = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
+
+private fun nextSpeed(current: Float): Float =
+    speeds[(speeds.indexOfFirst { it == current }.coerceAtLeast(0) + 1) % speeds.size]
+
+@Composable
+private fun MenuTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.caption1, color = MaterialTheme.colors.primary)
+}
+
 @Composable
 private fun ControlPill(text: String, onClick: () -> Unit) {
     Box(
@@ -117,6 +134,9 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
 
     var controlsVisible by remember { mutableStateOf(true) }
     var showQuality by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var brightness by remember { mutableFloatStateOf(Settings.brightness) }
+    val speedMode = Settings.speedButton
     var isPlaying by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -157,6 +177,22 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // brightness applies to this screen only; leaving it restores the watch setting
+    val activity = context as? Activity
+    DisposableEffect(brightness) {
+        fun apply(value: Float) {
+            val window = activity?.window ?: return
+            window.attributes = window.attributes.apply { screenBrightness = value }
+        }
+        apply(brightness)
+        onDispose { apply(-1f) }
+    }
+
+    // with the button hidden there is no way back from 2x, so play at normal speed
+    LaunchedEffect(activePlayer, speedMode) {
+        if (speedMode == Settings.SPEED_OFF) activePlayer?.setPlaybackSpeed(1f)
     }
 
     // observe play state
@@ -310,14 +346,97 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
             }
         }
 
+        // player menu: speed, brightness, audio language
+        if (showMenu) {
+            BackHandler { showMenu = false }
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xF2000000))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MenuTitle("Brightness")
+                InlineSlider(
+                    // on "auto" the thumb rests in the middle
+                    value = if (brightness < 0f) 0.5f else brightness,
+                    onValueChange = {
+                        brightness = it.coerceIn(0.05f, 1f)
+                        Settings.brightness = brightness
+                    },
+                    steps = 8,
+                    valueRange = 0.1f..1f,
+                    segmented = false,
+                    decreaseIcon = { Icon(Icons.Filled.Remove, contentDescription = "Darker") },
+                    increaseIcon = { Icon(Icons.Filled.Add, contentDescription = "Brighter") },
+                )
+                if (brightness >= 0f) {
+                    ControlPill("Auto brightness") {
+                        brightness = -1f
+                        Settings.brightness = -1f
+                    }
+                }
+                if (speedMode == Settings.SPEED_IN_MENU) {
+                    MenuTitle("Speed")
+                    Chip(
+                        onClick = {
+                            val next = nextSpeed(speed)
+                            PlayerController.player?.setPlaybackSpeed(next)
+                            speed = next
+                        },
+                        label = {
+                            Text(formatSpeed(speed), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                        },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                MenuTitle("Audio language")
+                val tracks = bundle?.audioTracks.orEmpty()
+                if (tracks.size < 2) {
+                    Text("Only one for this video", style = MaterialTheme.typography.caption3,
+                        color = MaterialTheme.colors.secondary)
+                } else {
+                    tracks.forEach { track ->
+                        val selected = track.id == bundle?.audioTrackId
+                        val original = track.isOriginal && !track.name.contains("original", ignoreCase = true)
+                        Chip(
+                            onClick = { PlayerController.applyAudioTrack(track.id) },
+                            label = {
+                                Text(
+                                    track.name + (if (original) " (original)" else "") + (if (selected) "  ✓" else ""),
+                                    maxLines = 2,
+                                )
+                            },
+                            colors = if (selected) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                Chip(
+                    onClick = { showMenu = false },
+                    label = { Text("Done", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+                    colors = ChipDefaults.primaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
         // controls overlay
         AnimatedVisibility(
-            visible = controlsVisible && error == null && !showQuality,
+            visible = controlsVisible && error == null && !showQuality && !showMenu,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+                Button(
+                    onClick = { showMenu = true },
+                    colors = ButtonDefaults.secondaryButtonColors(),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp).size(32.dp),
+                ) { Icon(Icons.Filled.Tune, contentDescription = "Player menu", modifier = Modifier.size(18.dp)) }
                 Text(
                     bundle?.title ?: nowPlaying?.title.orEmpty(),
                     style = MaterialTheme.typography.caption2,
@@ -326,7 +445,7 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 22.dp)
+                        .padding(top = 42.dp)
                         .padding(horizontal = 36.dp),
                 )
 
@@ -455,10 +574,12 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                         ControlPill(
                             text = choice?.let { if (it.height == 0) "♪" else it.label } ?: "…",
                         ) { showQuality = true }
-                        ControlPill(text = formatSpeed(speed)) {
-                            val speeds = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
-                            val next = speeds[(speeds.indexOfFirst { it == speed }.coerceAtLeast(0) + 1) % speeds.size]
-                            PlayerController.player?.setPlaybackSpeed(next)
+                        if (speedMode == Settings.SPEED_ON_VIDEO) {
+                            ControlPill(text = formatSpeed(speed)) {
+                                val next = nextSpeed(speed)
+                                PlayerController.player?.setPlaybackSpeed(next)
+                                speed = next
+                            }
                         }
                         Button(
                             onClick = {

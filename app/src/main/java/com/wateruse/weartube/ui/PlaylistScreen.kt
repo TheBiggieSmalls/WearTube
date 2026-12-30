@@ -135,7 +135,7 @@ fun PlaylistScreen(playlistId: String, onOpenVideo: (String) -> Unit) {
                             loadingMore = true
                             scope.launch {
                                 try {
-                                    val page = Repo.channelMore(token)
+                                    val page = Repo.playlistMore(token)
                                     videos = (videos + page.items).distinctBy { it.id }
                                     continuation = page.continuation
                                 } catch (_: Exception) {

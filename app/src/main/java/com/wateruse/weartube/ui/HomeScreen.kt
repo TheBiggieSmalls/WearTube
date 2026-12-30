@@ -1,19 +1,27 @@
 package com.wateruse.weartube.ui
 
 import com.wateruse.weartube.data.friendlyError
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.wateruse.weartube.data.Settings
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LibraryBooks
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,15 +42,17 @@ import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import com.wateruse.weartube.data.Repo
-import com.wateruse.weartube.player.PlayerController
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     onOpenVideo: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
-    onOpenNowPlaying: () -> Unit,
+    onOpenForYou: () -> Unit,
 ) {
+    var hintSeen by remember { mutableStateOf(Settings.forYouHintSeen) }
+    val haptics = LocalHapticFeedback.current
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var feed by remember { mutableStateOf<Repo.HomeFeed?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -75,19 +85,25 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 4.dp),
                 ) {
-                    Button(
-                        onClick = onOpenSearch,
-                        colors = ButtonDefaults.secondaryButtonColors(),
-                        modifier = Modifier.size(40.dp),
+                    // tap = search, hold = For you
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colors.surface)
+                            .combinedClickable(
+                                onClickLabel = "Search",
+                                onLongClickLabel = "For you",
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    Settings.forYouHintSeen = true
+                                    hintSeen = true
+                                    onOpenForYou()
+                                },
+                                onClick = onOpenSearch,
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.Search, contentDescription = "Search") }
-                    val nowPlaying by PlayerController.nowPlaying.collectAsState()
-                    if (nowPlaying != null) {
-                        Button(
-                            onClick = onOpenNowPlaying,
-                            colors = ButtonDefaults.primaryButtonColors(),
-                            modifier = Modifier.size(40.dp),
-                        ) { Icon(Icons.Filled.MusicNote, contentDescription = "Now playing") }
-                    }
                     Button(
                         onClick = onOpenLibrary,
                         colors = ButtonDefaults.secondaryButtonColors(),
@@ -98,6 +114,18 @@ fun HomeScreen(
                         colors = ButtonDefaults.secondaryButtonColors(),
                         modifier = Modifier.size(40.dp),
                     ) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh") }
+                }
+            }
+
+            if (!hintSeen) {
+                item {
+                    Text(
+                        "Hold search for For you",
+                        style = MaterialTheme.typography.caption3,
+                        color = MaterialTheme.colors.secondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 
@@ -114,7 +142,7 @@ fun HomeScreen(
                             VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }
                         }
                     }
-                    if (f.forYou.isNotEmpty()) {
+                    if (f.subscriptionVideos.isEmpty() && f.forYou.isNotEmpty()) {
                         item { SectionHeader("For you") }
                         items(f.forYou, key = { "f${it.id}" }) { v ->
                             VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }

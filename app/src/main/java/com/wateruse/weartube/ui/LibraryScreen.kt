@@ -11,7 +11,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Subscriptions
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -138,6 +140,15 @@ fun LibraryScreen(
             item { SectionHeader("Library") }
             item {
                 Chip(
+                    onClick = { onOpenSection("foryou") },
+                    label = { Text("For you") },
+                    icon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                Chip(
                     onClick = { onOpenSection("watchlater") },
                     label = { Text("Watch Later") },
                     icon = { Icon(Icons.Filled.WatchLater, contentDescription = null) },
@@ -158,7 +169,7 @@ fun LibraryScreen(
                 Chip(
                     onClick = { onOpenSection("subs") },
                     label = { Text("Subscriptions") },
-                    icon = { Icon(Icons.Filled.Subscriptions, contentDescription = null) },
+                    icon = { Icon(Icons.Filled.People, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -185,6 +196,28 @@ fun LibraryScreen(
                     },
                     label = { Text("Quality: ${if (height == 0) "Auto" else "${height}p"}") },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                var speedMode by remember { mutableStateOf(Settings.speedButton) }
+                Chip(
+                    onClick = {
+                        speedMode = (speedMode + 1) % 3
+                        Settings.speedButton = speedMode
+                    },
+                    label = { Text("Speed button") },
+                    secondaryLabel = {
+                        Text(
+                            when (speedMode) {
+                                Settings.SPEED_ON_VIDEO -> "On the video"
+                                Settings.SPEED_IN_MENU -> "In player menu"
+                                else -> "Hidden"
+                            }
+                        )
+                    },
+                    icon = { Icon(Icons.Filled.Speed, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -235,7 +268,16 @@ fun LibrarySectionScreen(
     var accountChannels by remember { mutableStateOf<List<com.wateruse.weartube.data.Channel>>(emptyList()) }
     var accountPlaylists by remember { mutableStateOf<List<com.wateruse.weartube.data.Playlist>>(emptyList()) }
 
+    var forYou by remember { mutableStateOf(com.wateruse.weartube.data.Repo.lastFeed?.forYou) }
+
     LaunchedEffect(section) {
+        if (section == "foryou" && forYou == null) {
+            forYou = try {
+                com.wateruse.weartube.data.Repo.homeFeed().forYou
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
         // Account data comes from the TV client (InnerTube), NOT the Data API —
         // GMS/Data-API tokens are rejected for this app (UnregisteredOnApiConsole).
         if (TvAuth.isSignedIn) {
@@ -256,6 +298,17 @@ fun LibrarySectionScreen(
             autoCentering = null,
         ) {
             when (section) {
+                "foryou" -> {
+                    item { SectionHeader("For you") }
+                    val list = forYou
+                    if (list == null) item { CenteredSpinner() }
+                    else {
+                        if (list.isEmpty()) item { EmptyNote("Watch a few videos first.") }
+                        items(list, key = { it.id }) { v ->
+                            VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }
+                        }
+                    }
+                }
                 "watchlater" -> {
                     item { SectionHeader("Watch Later") }
                     val list = Store.watchLater()

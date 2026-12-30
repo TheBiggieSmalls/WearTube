@@ -54,9 +54,43 @@ object Repo {
 
     // ---- playlist ----
 
+    /**
+     * Private playlists (and Liked / Watch Later) only exist for the signed-in
+     * account, so ask the TV client first; anonymous WEB is the fallback.
+     */
     suspend fun playlist(playlistId: String): Pair<String, Page<Video>> = withContext(Dispatchers.IO) {
+        if (TvAuth.isSignedIn && TvAuth.refreshIfNeeded() != null) {
+            try {
+                val resp = InnerTube.tvBrowse("VL$playlistId")
+                val items = Parsers.videos(resp)
+                android.util.Log.i("WTAuth", "TV playlist $playlistId: ${items.size} videos")
+                if (items.isNotEmpty()) {
+                    val title = playlistTitles[playlistId] ?: Parsers.playlistTitle(resp)
+                    return@withContext title to Page(items, tvToken(resp))
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("WTAuth", "TV playlist $playlistId failed: ${e.message}")
+            }
+        }
         val resp = InnerTube.browse("VL$playlistId")
-        Pair(Parsers.playlistTitle(resp), Page(Parsers.videos(resp), Parsers.continuationToken(resp)))
+        val title = Parsers.playlistTitle(resp).ifEmpty { playlistTitles[playlistId].orEmpty() }
+        Pair(title, Page(Parsers.videos(resp), Parsers.continuationToken(resp)))
+    }
+
+    suspend fun playlistMore(token: String): Page<Video> = withContext(Dispatchers.IO) {
+        if (!token.startsWith(TV_TOKEN)) return@withContext channelMore(token)
+        TvAuth.refreshIfNeeded()
+        val resp = InnerTube.tvBrowse("", continuation = token.removePrefix(TV_TOKEN))
+        Page(Parsers.videos(resp), tvToken(resp))
+    }
+
+    private const val TV_TOKEN = "tv:"
+    private val playlistTitles = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun tvToken(resp: org.json.JSONObject): String? {
+        val next = Parsers.firstObject(resp, "nextContinuationData")?.optString("continuation").orEmpty()
+        val token = next.ifEmpty { Parsers.continuationToken(resp).orEmpty() }
+        return if (token.isEmpty()) null else TV_TOKEN + token
     }
 
     // ---- related / comments ----
@@ -94,7 +128,13 @@ object Repo {
      * prolific channel can't flood the feed.
      * For You: related videos of up to 3 recently watched videos, deduped.
      */
-    suspend fun homeFeed(): HomeFeed = withContext(Dispatchers.IO) {
+    @Volatile
+    var lastFeed: HomeFeed? = null
+        private set
+
+    suspend fun homeFeed(): HomeFeed = loadHomeFeed().also { lastFeed = it }
+
+    private suspend fun loadHomeFeed(): HomeFeed = withContext(Dispatchers.IO) {
         // Signed in to the TV client: serve the account's REAL feeds.
         if (TvAuth.isSignedIn && TvAuth.refreshIfNeeded() != null) {
             val recs = try { Parsers.videos(InnerTube.tvBrowse("FEwhat_to_watch")) } catch (e: Exception) {
@@ -184,6 +224,7 @@ object Repo {
         try {
             val list = Parsers.playlistTiles(InnerTube.tvBrowse("FEplaylist_aggregation"))
             android.util.Log.i("WTAuth", "account playlists: ${list.size}")
+            list.forEach { playlistTitles[it.id] = it.title }
             list
         } catch (e: Exception) {
             android.util.Log.w("WTAuth", "FEplaylist_aggregation failed: ${e.message}")

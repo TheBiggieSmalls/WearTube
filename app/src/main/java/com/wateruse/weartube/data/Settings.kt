@@ -19,6 +19,23 @@ object Settings {
         get() = prefs.getBoolean("autoplayNext", true)
         set(v) { prefs.edit().putBoolean("autoplayNext", v).apply() }
 
+    const val SPEED_OFF = 0
+    const val SPEED_ON_VIDEO = 1
+    const val SPEED_IN_MENU = 2
+
+    var speedButton: Int
+        get() = prefs.getInt("speedButton", SPEED_ON_VIDEO)
+        set(v) { prefs.edit().putInt("speedButton", v).apply() }
+
+    /** Player screen brightness 0..1; negative = follow the watch. */
+    var brightness: Float
+        get() = prefs.getFloat("brightness", -1f)
+        set(v) { prefs.edit().putFloat("brightness", v).apply() }
+
+    var forYouHintSeen: Boolean
+        get() = prefs.getBoolean("forYouHintSeen", false)
+        set(v) { prefs.edit().putBoolean("forYouHintSeen", v).apply() }
+
     var audioOnly: Boolean
         get() = prefs.getBoolean("audioOnly", false)
         set(v) { prefs.edit().putBoolean("audioOnly", v).apply() }

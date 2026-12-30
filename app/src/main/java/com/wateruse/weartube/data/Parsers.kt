@@ -362,7 +362,7 @@ object Parsers {
      */
     fun playlistFromTile(tile: JSONObject): Playlist? {
         if (!tile.optString("contentType").contains("PLAYLIST")) return null
-        val id = tile.optString("contentId")
+        val id = tile.optString("contentId").removePrefix("VL")
         if (id.isEmpty()) return null
         val meta = firstObject(tile, "tileMetadataRenderer")
         val title = text(meta?.optJSONObject("title"))
@@ -414,14 +414,14 @@ object Parsers {
             response,
             setOf(
                 "lockupViewModel", "videoRenderer", "compactVideoRenderer",
-                "gridVideoRenderer", "tileRenderer",
+                "gridVideoRenderer", "tileRenderer", "playlistVideoRenderer",
                 "channelRenderer", "playlistRenderer",
             )
         )
         for ((key, obj) in found) {
             val item: SearchItem? = when (key) {
                 "lockupViewModel" -> itemFromLockup(obj)
-                "videoRenderer", "compactVideoRenderer", "gridVideoRenderer" ->
+                "videoRenderer", "compactVideoRenderer", "gridVideoRenderer", "playlistVideoRenderer" ->
                     videoFromRenderer(obj)?.let { SearchItem.V(it) }
                 "tileRenderer" -> videoFromTile(obj)?.let { SearchItem.V(it) }
                 "channelRenderer" -> channelFromRenderer(obj)?.let { SearchItem.C(it) }
