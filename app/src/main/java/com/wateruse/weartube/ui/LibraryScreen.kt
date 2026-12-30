@@ -11,8 +11,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.runtime.Composable
@@ -169,7 +168,7 @@ fun LibraryScreen(
                 Chip(
                     onClick = { onOpenSection("subs") },
                     label = { Text("Subscriptions") },
-                    icon = { Icon(Icons.Filled.People, contentDescription = null) },
+                    icon = { Icon(Icons.Filled.Subscriptions, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -201,24 +200,17 @@ fun LibraryScreen(
                 )
             }
             item {
-                var speedMode by remember { mutableStateOf(Settings.speedButton) }
-                Chip(
-                    onClick = {
-                        speedMode = (speedMode + 1) % 3
-                        Settings.speedButton = speedMode
+                var showSpeed by remember { mutableStateOf(Settings.showSpeed) }
+                ToggleChip(
+                    checked = showSpeed,
+                    onCheckedChange = {
+                        showSpeed = it
+                        Settings.showSpeed = it
                     },
-                    label = { Text("Speed button") },
-                    secondaryLabel = {
-                        Text(
-                            when (speedMode) {
-                                Settings.SPEED_ON_VIDEO -> "On the video"
-                                Settings.SPEED_IN_MENU -> "In player menu"
-                                else -> "Hidden"
-                            }
-                        )
+                    label = { Text("Speed in menu") },
+                    toggleControl = {
+                        Icon(ToggleChipDefaults.switchIcon(showSpeed), contentDescription = null)
                     },
-                    icon = { Icon(Icons.Filled.Speed, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

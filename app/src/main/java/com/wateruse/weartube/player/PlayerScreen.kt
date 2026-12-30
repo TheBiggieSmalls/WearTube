@@ -136,7 +136,7 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
     var showQuality by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var brightness by remember { mutableFloatStateOf(Settings.brightness) }
-    val speedMode = Settings.speedButton
+    val showSpeed = Settings.showSpeed
     var isPlaying by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -191,8 +191,8 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
     }
 
     // with the button hidden there is no way back from 2x, so play at normal speed
-    LaunchedEffect(activePlayer, speedMode) {
-        if (speedMode == Settings.SPEED_OFF) activePlayer?.setPlaybackSpeed(1f)
+    LaunchedEffect(activePlayer, showSpeed) {
+        if (!showSpeed) activePlayer?.setPlaybackSpeed(1f)
     }
 
     // observe play state
@@ -378,7 +378,7 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                         Settings.brightness = -1f
                     }
                 }
-                if (speedMode == Settings.SPEED_IN_MENU) {
+                if (showSpeed) {
                     MenuTitle("Speed")
                     Chip(
                         onClick = {
@@ -432,11 +432,6 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
-                Button(
-                    onClick = { showMenu = true },
-                    colors = ButtonDefaults.secondaryButtonColors(),
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp).size(32.dp),
-                ) { Icon(Icons.Filled.Tune, contentDescription = "Player menu", modifier = Modifier.size(18.dp)) }
                 Text(
                     bundle?.title ?: nowPlaying?.title.orEmpty(),
                     style = MaterialTheme.typography.caption2,
@@ -445,7 +440,7 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 42.dp)
+                        .padding(top = 22.dp)
                         .padding(horizontal = 36.dp),
                 )
 
@@ -574,13 +569,11 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                         ControlPill(
                             text = choice?.let { if (it.height == 0) "♪" else it.label } ?: "…",
                         ) { showQuality = true }
-                        if (speedMode == Settings.SPEED_ON_VIDEO) {
-                            ControlPill(text = formatSpeed(speed)) {
-                                val next = nextSpeed(speed)
-                                PlayerController.player?.setPlaybackSpeed(next)
-                                speed = next
-                            }
-                        }
+                        Button(
+                            onClick = { showMenu = true },
+                            colors = ButtonDefaults.secondaryButtonColors(),
+                            modifier = Modifier.size(32.dp),
+                        ) { Icon(Icons.Filled.Tune, contentDescription = "Player settings", modifier = Modifier.size(16.dp)) }
                         Button(
                             onClick = {
                                 // the video actually playing, which autoplay may have changed

@@ -19,13 +19,10 @@ object Settings {
         get() = prefs.getBoolean("autoplayNext", true)
         set(v) { prefs.edit().putBoolean("autoplayNext", v).apply() }
 
-    const val SPEED_OFF = 0
-    const val SPEED_ON_VIDEO = 1
-    const val SPEED_IN_MENU = 2
-
-    var speedButton: Int
-        get() = prefs.getInt("speedButton", SPEED_ON_VIDEO)
-        set(v) { prefs.edit().putInt("speedButton", v).apply() }
+    /** Whether the player menu offers playback speed. */
+    var showSpeed: Boolean
+        get() = prefs.getBoolean("showSpeed", prefs.getInt("speedButton", 1) != 0)
+        set(v) { prefs.edit().putBoolean("showSpeed", v).apply() }
 
     /** Player screen brightness 0..1; negative = follow the watch. */
     var brightness: Float

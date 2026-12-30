@@ -135,6 +135,7 @@ private fun WearTubeNav(
                 onOpenSearch = { nav.navigate("search") },
                 onOpenLibrary = { nav.navigate("library") },
                 onOpenForYou = { nav.navigate("library/foryou") },
+                onOpenSubscriptions = { nav.navigate("library/subs") },
             )
         }
         composable("search") {

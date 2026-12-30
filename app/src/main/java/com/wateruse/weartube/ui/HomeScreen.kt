@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +51,7 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenForYou: () -> Unit,
+    onOpenSubscriptions: () -> Unit,
 ) {
     var hintSeen by remember { mutableStateOf(Settings.forYouHintSeen) }
     val haptics = LocalHapticFeedback.current
@@ -82,13 +84,13 @@ fun HomeScreen(
         ) {
             item {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 4.dp),
                 ) {
                     // tap = search, hold = For you
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colors.surface)
                             .combinedClickable(
@@ -105,14 +107,19 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.Search, contentDescription = "Search") }
                     Button(
+                        onClick = onOpenSubscriptions,
+                        colors = ButtonDefaults.secondaryButtonColors(),
+                        modifier = Modifier.size(38.dp),
+                    ) { Icon(Icons.Filled.Subscriptions, contentDescription = "Subscriptions") }
+                    Button(
                         onClick = onOpenLibrary,
                         colors = ButtonDefaults.secondaryButtonColors(),
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(38.dp),
                     ) { Icon(Icons.Filled.LibraryBooks, contentDescription = "Library") }
                     Button(
                         onClick = { reloadKey++ },
                         colors = ButtonDefaults.secondaryButtonColors(),
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(38.dp),
                     ) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh") }
                 }
             }
