@@ -65,6 +65,9 @@ object Repo {
      */
     suspend fun musicList(id: String): List<Video> = withContext(Dispatchers.IO) {
         val album = id.startsWith("MPRE")
+        // Liked music and the "mixed for you" lists differ per account. Anonymous
+        // requests would show somebody else's, so only the signed-in client is asked.
+        if (id == LIKED_MUSIC || id.startsWith(PERSONAL_MIX)) return@withContext personalList(id)
         val ownFirst = !album && TvAuth.isSignedIn && playlistTitles.containsKey(id)
         if (!ownFirst) {
             try {
@@ -76,7 +79,14 @@ object Repo {
             }
         }
         if (album) return@withContext emptyList<Video>()
-        var page = playlist(id).second
+        asSongs(allPages(playlist(id).second))
+    }
+
+    const val LIKED_MUSIC = "LM"
+    private const val PERSONAL_MIX = "RDTMAK"
+
+    private suspend fun allPages(first: Page<Video>): List<Video> {
+        var page = first
         val videos = ArrayList(page.items)
         var requests = 0
         while (requests++ < 4) {
@@ -84,8 +94,46 @@ object Repo {
             page = try { playlistMore(token) } catch (_: Exception) { break }
             videos += page.items
         }
+        return videos
+    }
+
+    private fun asSongs(videos: List<Video>): List<Video> =
         videos.distinctBy { it.id }
             .map { it.copy(music = true, channel = it.channel.removeSuffix(" - Topic")) }
+
+    private suspend fun personalList(id: String): List<Video> {
+        if (!TvAuth.isSignedIn || TvAuth.refreshIfNeeded() == null) {
+            throw PlaybackBlockedException("Sign in (Library) to see this list.")
+        }
+        val browsed = try {
+            val resp = InnerTube.tvBrowse("VL$id")
+            allPages(Page(Parsers.videos(resp), tvToken(resp)))
+        } catch (e: Exception) {
+            android.util.Log.w("WTMusic", "TV browse $id failed: ${e.message}")
+            emptyList()
+        }
+        if (browsed.isNotEmpty()) return asSongs(browsed)
+        // a mix may only exist as a watch queue: the first shelf under the player
+        val pivot = Parsers.firstObject(InnerTube.tvNext(id), "pivot")
+        val queue = Parsers.firstObject(pivot, "shelfRenderer") ?: return emptyList()
+        return asSongs(Parsers.videos(queue))
+    }
+
+    /**
+     * The playlists of the YouTube Music library, which differ from the YouTube ones.
+     * Falls back to the YouTube playlists when the account has none there.
+     */
+    suspend fun musicPlaylists(): List<Playlist> = withContext(Dispatchers.IO) {
+        if (!TvAuth.isSignedIn || TvAuth.refreshIfNeeded() == null) return@withContext emptyList<Playlist>()
+        val music = try {
+            MusicParsers.libraryPlaylists(InnerTube.tvBrowse("FEmusic_liked_playlists"))
+        } catch (e: Exception) {
+            android.util.Log.w("WTMusic", "music library failed: ${e.message}")
+            emptyList()
+        }
+        android.util.Log.i("WTMusic", "music playlists: ${music.size}")
+        music.forEach { playlistTitles[it.id] = it.title }
+        music.ifEmpty { accountPlaylists() }
     }
 
     // ---- channel ----

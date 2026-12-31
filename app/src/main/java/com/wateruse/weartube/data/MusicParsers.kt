@@ -124,6 +124,21 @@ object MusicParsers {
             else MusicShelf(Parsers.text(header?.optJSONObject("title")), items)
         }
 
+    /**
+     * Playlist tiles of the music library as the TV client shows it. These carry a
+     * "VL…" browse target, and not always the content type of YouTube's own tiles.
+     */
+    fun libraryPlaylists(response: JSONObject): List<Playlist> =
+        Parsers.collect(response, setOf("tileRenderer")).mapNotNull { (_, tile) ->
+            val target = Parsers.firstObject(tile.optJSONObject("onSelectCommand"), "browseEndpoint")
+                ?.optString("browseId").orEmpty()
+            if (!target.startsWith("VL")) return@mapNotNull null
+            val meta = Parsers.firstObject(tile, "tileMetadataRenderer")
+            val title = Parsers.text(meta?.optJSONObject("title"))
+            if (title.isEmpty()) return@mapNotNull null
+            Playlist(id = target.removePrefix("VL"), title = title, thumb = thumb(tile.optJSONObject("header")))
+        }.distinctBy { it.id }
+
     /** The radio queue of a `next` response. */
     fun radio(response: JSONObject): List<Video> {
         val out = ArrayList<Video>()

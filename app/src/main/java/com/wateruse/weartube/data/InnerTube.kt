@@ -237,7 +237,18 @@ object InnerTube {
      * account's personalized feeds (FEwhat_to_watch, FEsubscriptions). The context
      * client must match the client the TV token was minted for.
      */
-    fun tvBrowse(browseId: String, params: String? = null, continuation: String? = null): JSONObject {
+    fun tvBrowse(browseId: String, params: String? = null, continuation: String? = null): JSONObject =
+        tvPost("browse") { body ->
+            if (continuation != null) body.put("continuation", continuation) else body.put("browseId", browseId)
+            if (params != null) body.put("params", params)
+        }
+
+    /** The watch page of a playlist or mix: its queue is what "up next" holds. */
+    fun tvNext(playlistId: String): JSONObject =
+        tvPost("next") { it.put("playlistId", playlistId) }
+
+    /** Signed-in request as the TV client, the only client that accepts the TV sign-in. */
+    private fun tvPost(endpoint: String, fill: (JSONObject) -> Unit): JSONObject {
         val token = TvAuth.accessToken ?: throw IOException("not signed in to TV client")
         val context = JSONObject().put(
             "client", JSONObject()
@@ -249,11 +260,10 @@ object InnerTube {
                 .put("platform", "TV")
         )
         val body = JSONObject().put("context", context)
-        if (continuation != null) body.put("continuation", continuation) else body.put("browseId", browseId)
-        if (params != null) body.put("params", params)
+        fill(body)
 
         val req = Request.Builder()
-            .url("$BASE/browse?prettyPrint=false")
+            .url("$BASE/$endpoint?prettyPrint=false")
             .post(body.toString().toRequestBody(JSON))
             .header("Content-Type", "application/json")
             .header("User-Agent", TV_UA)
@@ -263,7 +273,7 @@ object InnerTube {
             .header("Origin", "https://www.youtube.com")
             .build()
         Net.client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("tvBrowse HTTP ${resp.code}")
+            if (!resp.isSuccessful) throw IOException("tv $endpoint HTTP ${resp.code}")
             return JSONObject(resp.body!!.string())
         }
     }

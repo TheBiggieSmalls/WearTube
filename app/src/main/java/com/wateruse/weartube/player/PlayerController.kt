@@ -84,6 +84,13 @@ object PlayerController {
     /** Songs already heard in this run, newest last; powers "previous". */
     private val previousSongs = ArrayDeque<Video>()
 
+    private val _shuffle = MutableStateFlow(false)
+    /** Songs only: play what is coming up in random order. */
+    val shuffle: StateFlow<Boolean> = _shuffle
+
+    /** The current song list or radio in its own order, to shuffle from and return to. */
+    private var order: List<Video> = emptyList()
+
     private const val MAX_RECOVERIES = 3
     private const val MAX_DOWNSHIFTS = 3
 
@@ -186,12 +193,14 @@ object PlayerController {
         if (before != null && before.music != video.music) {
             queue.clear()
             previousSongs.clear()
+            order = emptyList()
         }
+        if (!video.music) _shuffle.value = false
         if (video.music && before != null && before.music && before.id != video.id) {
             previousSongs.addLast(before)
             while (previousSongs.size > 50) previousSongs.removeFirst()
         }
-        if (video.music) _upNext.value = emptyList()
+        if (video.music) _upNext.value = queue.toList()
         StreamUrls.forget(video.id)
         _error.value = null
         _isLoading.value = true
@@ -199,7 +208,14 @@ object PlayerController {
         _bundle.value = null
         _choice.value = null
         if (withQueue != null) {
-            queue = withQueue.filterNot { it.id == video.id }.toMutableList()
+            if (video.music) {
+                // for a song this is the whole list it was picked from
+                order = withQueue
+                queue = upcoming(video.id).toMutableList()
+                _upNext.value = queue.toList()
+            } else {
+                queue = withQueue.filterNot { it.id == video.id }.toMutableList()
+            }
         }
         scope.launch {
             withContext(Dispatchers.IO) {
@@ -250,8 +266,32 @@ object PlayerController {
         if (queue.isNotEmpty()) return
         val radio = Repo.musicRadio(song.id)
         if (_nowPlaying.value?.id != song.id || queue.isNotEmpty()) return
+        order = listOf(song) + radio.filterNot { it.id == song.id }
+        queue = upcoming(song.id).toMutableList()
+        _upNext.value = queue.toList()
+    }
+
+    /**
+     * What plays after [currentId], leaving out songs already heard. Shuffled, that is
+     * everything else in the list, also what stands before the current song.
+     */
+    private fun upcoming(currentId: String): List<Video> {
         val heard = previousSongs.map { it.id }.toSet()
-        queue = radio.filterNot { it.id == song.id || it.id in heard }.toMutableList()
+        val rest = if (_shuffle.value) {
+            order.filterNot { it.id == currentId }
+        } else {
+            order.drop(order.indexOfFirst { it.id == currentId } + 1)
+        }
+        val fresh = rest.filterNot { it.id in heard || it.id == currentId }
+        return if (_shuffle.value) fresh.shuffled() else fresh
+    }
+
+    fun setShuffle(on: Boolean) {
+        if (_shuffle.value == on) return
+        _shuffle.value = on
+        val current = _nowPlaying.value?.takeIf { it.music } ?: return
+        if (order.isEmpty()) return
+        queue = upcoming(current.id).toMutableList()
         _upNext.value = queue.toList()
     }
 
@@ -506,6 +546,8 @@ object PlayerController {
         _isLoading.value = false
         queue.clear()
         previousSongs.clear()
+        order = emptyList()
+        _shuffle.value = false
     }
 
     private fun startPositionSaver(videoId: String) {

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.runtime.Composable
@@ -399,6 +400,13 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                if (nowPlaying?.music == true) {
+                    MenuTitle("Quality")
+                    ControlPill(choice?.let { if (it.height == 0) "Audio only" else it.label } ?: "…") {
+                        showMenu = false
+                        showQuality = true
+                    }
+                }
                 MenuTitle("Audio language")
                 val tracks = bundle?.audioTracks.orEmpty()
                 if (tracks.size < 2) {
@@ -587,9 +595,26 @@ fun PlayerScreen(videoId: String, onOpenDetails: (String) -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ControlPill(
-                            text = choice?.let { if (it.height == 0) "♪" else it.label } ?: "…",
-                        ) { showQuality = true }
+                        // songs get shuffle here; their quality moves into the menu
+                        if (nowPlaying?.music == true) {
+                            val shuffled by PlayerController.shuffle.collectAsState()
+                            Button(
+                                onClick = { PlayerController.setShuffle(!shuffled) },
+                                colors = if (shuffled) ButtonDefaults.primaryButtonColors()
+                                else ButtonDefaults.secondaryButtonColors(),
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Shuffle,
+                                    contentDescription = if (shuffled) "Shuffle on" else "Shuffle off",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else {
+                            ControlPill(
+                                text = choice?.let { if (it.height == 0) "♪" else it.label } ?: "…",
+                            ) { showQuality = true }
+                        }
                         Button(
                             onClick = { showMenu = true },
                             colors = ButtonDefaults.secondaryButtonColors(),

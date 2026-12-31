@@ -47,6 +47,7 @@ import com.wateruse.weartube.data.Store
 import com.wateruse.weartube.data.TvAuth
 import com.wateruse.weartube.data.Video
 import com.wateruse.weartube.data.friendlyError
+import com.wateruse.weartube.player.PlayerController
 
 /*
  * The YouTube Music side of the app: compact rows with square artwork instead of
@@ -54,10 +55,10 @@ import com.wateruse.weartube.data.friendlyError
  * autoplay); swiping back leads to the normal app, which is unaffected.
  */
 
-/** Start [song]; [rest] is what plays after it (empty: the song's radio). */
-private fun start(song: Video, rest: List<Video>, onPlay: (String) -> Unit) {
+/** Start [song] out of [list] (empty: on its own, followed by its radio). */
+private fun start(song: Video, list: List<Video>, onPlay: (String) -> Unit) {
     NavCache.put(song)
-    NavCache.setQueue(rest)
+    NavCache.setQueue(list)
     onPlay(song.id)
 }
 
@@ -129,6 +130,13 @@ private fun Note(text: String) {
     )
 }
 
+/** Lists whose id is the same for everyone but whose songs follow the signed-in account. */
+private val personalMixes = listOf(
+    "My Supermix" to "RDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY",
+    "Replay Mix" to "RDTMAK5uy_nilrsVWxrKskY0ZUpVZ3zpB0u4LwWTVJ4",
+    "Liked music" to Repo.LIKED_MUSIC,
+)
+
 @Composable
 fun MusicHomeScreen(
     onPlay: (String) -> Unit,
@@ -182,6 +190,15 @@ fun MusicHomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+        if (TvAuth.isSignedIn) {
+            item { SectionHeader("Mixed for you") }
+            items(personalMixes.size) { i ->
+                val (title, id) = personalMixes[i]
+                MusicRow(title, "Made for you", "") { onOpenList(id) }
+            }
+        } else {
+            item { Note("Sign in (Library) for your mixes.") }
         }
         if (recent.isNotEmpty()) {
             item { SectionHeader("Recently played") }
@@ -278,7 +295,10 @@ fun MusicListScreen(id: String, onPlay: (String) -> Unit) {
             else -> {
                 item {
                     Chip(
-                        onClick = { start(songs.first(), songs.drop(1), onPlay) },
+                        onClick = {
+                            PlayerController.setShuffle(false)
+                            start(songs.first(), songs, onPlay)
+                        },
                         label = { Text("Play all") },
                         icon = { Icon(Icons.Filled.PlayArrow, contentDescription = null) },
                         colors = ChipDefaults.primaryChipColors(),
@@ -288,8 +308,11 @@ fun MusicListScreen(id: String, onPlay: (String) -> Unit) {
                 item {
                     Chip(
                         onClick = {
-                            val mixed = songs.shuffled()
-                            start(mixed.first(), mixed.drop(1), onPlay)
+                            // not the song that is already on, or nothing would change
+                            val playing = PlayerController.nowPlaying.value?.id
+                            val first = songs.filterNot { it.id == playing }.randomOrNull() ?: songs.first()
+                            PlayerController.setShuffle(true)
+                            start(first, songs, onPlay)
                         },
                         label = { Text("Shuffle") },
                         icon = { Icon(Icons.Filled.Shuffle, contentDescription = null) },
@@ -297,7 +320,7 @@ fun MusicListScreen(id: String, onPlay: (String) -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                items(songs.size) { i -> SongRow(songs[i]) { start(songs[i], songs.drop(i + 1), onPlay) } }
+                items(songs.size) { i -> SongRow(songs[i]) { start(songs[i], songs, onPlay) } }
             }
         }
     }
@@ -308,7 +331,7 @@ fun MusicPlaylistsScreen(onOpenList: (String) -> Unit) {
     var playlists by remember { mutableStateOf<List<Playlist>?>(null) }
 
     LaunchedEffect(Unit) {
-        val account = Repo.accountPlaylists()
+        val account = Repo.musicPlaylists()
         val ids = account.map { it.id }.toSet()
         playlists = account + Store.savedPlaylists().filterNot { it.id in ids }
     }
