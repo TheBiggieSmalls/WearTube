@@ -133,7 +133,8 @@ object PlayerController {
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_ENDED) {
                 saveCurrentPosition(ended = true)
-                if (Settings.autoplayNext) playNext()
+                // songs always continue; the "Autoplay next" toggle is about videos
+                if (_nowPlaying.value?.music == true || Settings.autoplayNext) playNext()
             }
         }
 
